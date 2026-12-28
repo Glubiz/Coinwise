@@ -4,7 +4,7 @@ local Mock = {}
 local SERVICES = { "Events", "Items", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
   "Merchant", "App" }
 local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session",
-  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller" }
+  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns" }
 
 local function install(m)
   local frames = {}
@@ -99,6 +99,11 @@ local function install(m)
   }
 
   _G.C_Container = {
+    GetItemCooldown = function(id)
+      local cooldown = m.itemCooldowns[id]
+      if cooldown then return cooldown[1], cooldown[2], 1 end
+      return 0, 0, 1
+    end,
     GetContainerNumSlots = function(bag) return bag == 0 and math.max(m.backpack, #m.slots) or 0 end,
     GetContainerItemInfo = function(_, slot) return m.slots[slot] end,
     UseContainerItem = function() end,
@@ -107,6 +112,7 @@ local function install(m)
   _G.PickupMerchantItem = function() m.cursor = nil end
   _G.BuyMerchantItem = function() end
   _G.BuybackItem = function() end
+  _G.ClearCursor = function() m.cursor = nil end
   _G.GetCursorInfo = function() if m.cursor then return "item", m.cursor end end
   _G.ERR_VENDOR_NOT_INTERESTED = "The merchant doesn't want that item."
   _G.GetNumBuybackItems = function() return #m.buyback end
@@ -242,7 +248,7 @@ end
 -- Loads the addon into a fresh namespace and logs in. opts.saved is CoinwiseDB.
 function Mock.boot(opts)
   opts = opts or {}
-  local m = { now = 1800000000, clock = 100, ms = 0, rowMs = 0, reads = 0, throttleReady = true, rows = {},
+  local m = { itemCooldowns = {}, now = 1800000000, clock = 100, ms = 0, rowMs = 0, reads = 0, throttleReady = true, rows = {},
     calls = {}, printed = {}, search = {}, keyInfo = {}, fullSearch = true, quoteSeconds = 30, itemInfo = {}, recipes = {},
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },

@@ -6,7 +6,7 @@ local Mock = dofile("tests/wowmock.lua")
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
 local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
-  "ProfitView", "TrackerBar", "MinimapButton" }
+  "ProfitView", "KeepView", "TrackerBar", "MinimapButton" }
 
 -- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
 -- side (0.52 em on average for English text; Arial Narrow is about 0.41).
@@ -146,6 +146,21 @@ for _, name in ipairs({ "SetFrameStrata", "SetToplevel", "EnableMouse", "SetMova
   "SetDontSavePosition", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
   "SetFrameLevel", "SetHighlightTexture", "SetTexCoord", "SetJustifyV", "SetThickness" }) do
   Region[name] = function() end
+end
+
+-- Edit boxes: typing is SetText followed by OnTextChanged with userInput set.
+for _, name in ipairs({ "SetAutoFocus", "SetTextInsets", "SetMaxLetters", "HighlightText" }) do
+  Region[name] = function() end
+end
+function Region:HasFocus() return self.focused == true end
+function Region:SetFocus()
+  self.focused = true
+  if self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end
+end
+function Region:ClearFocus()
+  if not self.focused then return end
+  self.focused = false
+  if self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end
 end
 
 local function visible(r)
@@ -2174,4 +2189,168 @@ test("Sell asks for one sale when the proof of a vendor price has run out", func
   has(auction(), "Sell 1 to a vendor first")
   has(auction(), "You last sold this to a vendor 9 days ago. Sell one again first.")
   layout(auction(), "expired proof")
+end)
+
+local function keepWindow()
+  return named("CoinwiseKeep")
+end
+
+local function boxes()
+  local found = {}
+  for _, r in ipairs(regions) do
+    if r.kind == "EditBox" and visible(r) then found[#found + 1] = r end
+  end
+  return found
+end
+
+local function typeIn(m, box, text)
+  box:SetFocus()
+  box.text = text
+  box.scripts.OnTextChanged(box, true)
+  m.wait()
+end
+
+local function openKeep(m)
+  click(panel(), "Keep back")
+  m.wait()
+  return keepWindow()
+end
+
+test("the panel opens Keep back, gold applies at once and invalid input changes nothing", function()
+  local ns, m = boot()
+  m.money = 2600000
+  ns.Panel.toggle()
+  m.wait()
+  local window = openKeep(m)
+  assert(window.shown, "open")
+  eq(UISpecialFrames[#UISpecialFrames], "CoinwiseKeep")
+  has(window, "Coinwise never spends or uses these.")
+  has(window, "Drag an item here to add it")
+  local gold = boxes()[1]
+  typeIn(m, gold, "100")
+  eq(ns.App.char().keep.gold, 1000000)
+  has(window, "You carry 260g, so plans can use up to 160g.")
+  typeIn(m, gold, "1x")
+  eq(ns.App.char().keep.gold, 1000000)
+  gold:ClearFocus()
+  m.wait()
+  eq(gold.text, "100")
+  typeIn(m, gold, "300")
+  has(window, "You carry 260g and keep 300g, so there is nothing to spend.")
+  has(panel(), "You carry 260g and keep 300g, so there is nothing to spend.")
+  layout(window, "keep")
+  layout(panel(), "panel with nothing to spend")
+  click(window, "Done")
+  eq(window.shown, false)
+  openKeep(m)
+  boxes()[1].scripts.OnEscapePressed(boxes()[1])
+  eq(window.shown, false)
+end)
+
+test("items are added from the cursor, edited and removed", function()
+  local ns, m = boot()
+  ns.App.db.items[10] = { name = LONG, stack = 20 }
+  ns.Panel.toggle()
+  m.wait()
+  local window = openKeep(m)
+  local drop = assert(button(window, "Drag an item here"))
+  drop.scripts.OnClick(drop)
+  eq(#boxes(), 1)
+  m.cursor = 10
+  drop.scripts.OnReceiveDrag(drop)
+  m.wait()
+  eq({ ns.App.char().keep.items[10], m.cursor }, { "all" })
+  eq(boxes()[2].text, "All")
+  typeIn(m, boxes()[2], "20")
+  eq(ns.App.char().keep.items[10], 20)
+  typeIn(m, boxes()[2], "")
+  eq(ns.App.char().keep.items[10], 20)
+  boxes()[2]:ClearFocus()
+  m.wait()
+  eq(boxes()[2].text, "20")
+  for id = 11, 19 do
+    m.cursor = id
+    drop.scripts.OnClick(drop)
+    m.wait()
+  end
+  has(window, "Scroll to see them.")
+  layout(window, "keep with many items")
+  click(window, "Done")
+  openKeep(m)
+  local before = #boxes()
+  for id = 11, 19 do ns.App.char().keep.items[id] = nil end
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  eq({ before > 2, #boxes() }, { true, 2 })
+  click(window, "X")
+  openKeep(m)
+  local remove = {}
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and r.removes and visible(r) then remove[#remove + 1] = r end
+  end
+  remove[1].scripts.OnClick(remove[1])
+  m.wait()
+  eq({ ns.App.char().keep.items[10], #boxes() }, { nil, 1 })
+end)
+
+test("changing what is kept cancels a quote, and a gold change still keeps one with gold kept", function()
+  local ns, m = boot()
+  ns.App.char().keep = { gold = 500, items = {} }
+  vendorDeal(ns, m, 1500)
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  setMoney(ns, m, 1600)
+  assert(button(auction(), "Confirm 10s$"), "quote kept")
+  ns.KeepView.toggle()
+  m.wait()
+  typeIn(m, boxes()[1], "0")
+  eq(m.count("CancelCommoditiesPurchase"), 1)
+  has(auction(), "What you keep changed, so the purchase was cancelled.")
+end)
+
+test("the Buy tab says when keeping leaves nothing to spend", function()
+  local ns, m = boot()
+  ns.App.char().keep = { gold = 2000, items = {} }
+  vendorDeal(ns, m, 1000)
+  has(auction(), "You carry 10s and keep 20s, so there is nothing to spend.")
+  layout(auction(), "nothing to spend")
+end)
+
+test("Ready now lists three ready cooldowns, says how many more, and to log in", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local function put(id, name, each)
+    ns.App.db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, qty = 100, tiers = { { each, 100 } } }
+  end
+  put(1, "Felcloth", 100)
+  put(14342, "Mooncloth", 100000)
+  market.lastScan = m.now
+  local function cloth()
+    return { [18560] = { id = 18560, itemID = 14342, min = 1, reagents = { { 1, 2 } }, cooldown = true,
+      profession = "Tailoring" } }
+  end
+  for i = 1, 5 do
+    ns.App.db.chars["Realm-Altname" .. i] = { realm = "Realm", faction = "Horde", professions = {}, cooldowns = {},
+      recipes = cloth() }
+  end
+  m.bags[15846] = 1
+  m.fire("BAG_UPDATE_DELAYED")
+  ns.Panel.toggle()
+  m.wait()
+  for _, text in ipairs({ "Ready now", "Altname1: Mooncloth", "Log in to Altname1.", "Altname3: Mooncloth",
+    "3 more", "Keep back" }) do
+    has(panel(), text)
+  end
+  assert(not allText(panel()):find("Altname4", 1, true), "only three rows")
+  layout(panel(), "ready now")
+  market.latest[1] = nil
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "No price yet")
+  layout(panel(), "ready now without prices")
+  click(panel(), "Farming")
+  m.wait()
+  assert(not allText(panel()):find("Ready now", 1, true), "town only")
 end)

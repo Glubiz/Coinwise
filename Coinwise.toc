@@ -10,6 +10,7 @@
 Core\Stats.lua
 Core\Format.lua
 Core\Ladder.lua
+Core\Keep.lua
 Core\History.lua
 Core\Patterns.lua
 Core\DB.lua
@@ -22,6 +23,7 @@ Core\Session.lua
 Core\Ranker.lua
 Core\Scout.lua
 Core\Seller.lua
+Core\Cooldowns.lua
 
 Data\VendorGoods.lua
 Data\VendorRefused.lua
@@ -48,4 +50,5 @@ UI\PriceView.lua
 UI\DiscoveryView.lua
 UI\SellView.lua
 UI\ProfitView.lua
+UI\KeepView.lua
 UI\TrackerBar.lua

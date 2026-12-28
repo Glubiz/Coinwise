@@ -6,6 +6,18 @@ ns.Buyer = Buyer
 local EXPIRE_SECONDS = 30
 local NO_GOLD = "Your gold does not cover the total. Nothing was bought."
 local pending, calling = nil, false
+
+local function kept()
+  return ns.Keep.gold(ns.App.char().keep)
+end
+
+-- Why the gold that may be spent does not cover a total, or nil.
+local function short(total)
+  local keep = kept()
+  if total <= GetMoney() - keep then return nil end
+  if keep == 0 then return NO_GOLD end
+  return "You keep " .. ns.Format.money(keep) .. ", so your gold does not cover the total. Nothing was bought."
+end
 -- A purchase made in the game's own window, and the last total the server quoted.
 local native, quoted
 
@@ -45,9 +57,11 @@ end
 function Buyer.confirm(total)
   if not pending or not pending.total or pending.confirming then return false end
   if total ~= pending.total then return false, "The price changed. Check the new total, then confirm again." end
-  if total > GetMoney() then
+  local why = short(total)
+  if not why and kept() > pending.kept then why = "You keep more gold now than at the quote. Nothing was bought." end
+  if why then
     call("CancelCommoditiesPurchase")
-    fail(NO_GOLD)
+    fail(why)
     return false
   end
   if C_AuctionHouse.GetQuoteDurationRemaining() <= 0 then
@@ -113,9 +127,10 @@ ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
     ns.Events.fire("BUY_QUOTE", itemID, total, false)
     return
   end
-  if total > GetMoney() then
+  local noGold = short(total)
+  if noGold then
     call("CancelCommoditiesPurchase")
-    return fail(NO_GOLD)
+    return fail(noGold)
   end
   local why = pending.check and pending.check(total)
   if why then
@@ -124,7 +139,7 @@ ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
     ns.Events.fire("BUY_QUOTE", itemID, total, false, why)
     return
   end
-  pending.total = total
+  pending.total, pending.kept = total, kept()
   ns.Events.fire("BUY_QUOTE", itemID, total, true)
 end)
 

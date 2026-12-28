@@ -5,7 +5,7 @@ ignore = { "21./_.*" }
 globals = { "CoinwiseDB", "SlashCmdList", "SLASH_COINWISE1", "SLASH_COINWISE2", "Coinwise_OnAddonCompartmentClick", "StaticPopupDialogs" }
 
 read_globals = {
-  "AuctionHouseFrame", "C_AuctionHouse", "C_Container", "C_TooltipInfo", "ERR_VENDOR_NOT_INTERESTED",
+  "AuctionHouseFrame", "C_AuctionHouse", "C_Container", "C_TooltipInfo", "ClearCursor", "ERR_VENDOR_NOT_INTERESTED",
   "GetBuybackItemInfo", "GetCursorInfo", "GetNumBuybackItems", "C_Item", "C_Map", "C_MerchantFrame", "C_Spell", "C_TradeSkillUI",
   "BuyMerchantItem", "BuybackItem", "ATTACHMENTS_MAX_RECEIVE",
   "CreateFrame",

@@ -100,7 +100,7 @@ local function clickMain()
       if entry.seen then unknown[id] = nil end
     end
     buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting",
-      item = item, money = w.cash }
+      item = item, money = w.carried }
     local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit, function(total)
       return ns.Deals.quoted(ns.App.pricing(), item.play, item.buy, total)
     end)
@@ -240,7 +240,7 @@ end
 
 -- The planned quantity follows the gold carried, so a waiting purchase is judged by the gold it was started with.
 local function stillPlanned(P, items)
-  if P:cash() == buying.money then return find(items, buying.key, buying.qty) ~= nil end
+  if P.money == buying.money then return find(items, buying.key, buying.qty) ~= nil end
   local before = ns.App.pricing()
   before.money = buying.money
   local result = ns.Ranker.plays({ P = before, char = ns.App.char(), mode = "town",
@@ -469,12 +469,14 @@ local function drawBuy()
   end
   local current = list.set(items)
   if current and buying.stage and buying.key ~= current.key then reset() end
-  w.current, w.cash = current, P:cash()
+  w.current, w.carried = current, P.money
   w.detail:SetHeight(w.detailHeight)
   w.have:SetText("You have " .. Theme.shortMoney(GetMoney()))
   local totals = current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
     ", if it all sells.") or ""
-  w.spend:SetText(P:full() and ns.Deals.HALF or totals)
+  local nothing = ns.Keep.nothing(P.money, P.kept)
+  nothing = nothing and Theme.coins(nothing)
+  w.spend:SetText(nothing or P:full() and ns.Deals.HALF or totals)
 
   -- A tested item you still hold comes first: selling it costs nothing and proves the price.
   local skips = {}
@@ -504,6 +506,7 @@ local function drawBuy()
   Theme.place(w.dismiss, w.detail, w.detail:GetWidth() - 90, w.detailHeight - 108)
   if not P.market.lastScan then return w.none:SetText("Scan at the auction house first.") end
   local text = "Nothing is worth buying at these prices."
+  if nothing then text = nothing end
   if mail then text = mail .. "\n" .. text end
   if w.message then text = w.message .. " " .. text end
   if not next(ns.App.char().recipes) then
@@ -511,6 +514,13 @@ local function drawBuy()
   end
   w.none:SetText(text)
 end
+
+-- A quote was planned with what was kept then.
+ns.Events.listen("KEEP_CHANGED", function()
+  if buying.stage ~= "waiting" and buying.stage ~= "quoted" then return end
+  reset()
+  w.message = "What you keep changed, so the purchase was cancelled."
+end)
 
 ns.Events.listen("CHECK_PROGRESS", function(i, n)
   if buying.stage ~= "checking" then return end

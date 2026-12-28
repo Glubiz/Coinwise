@@ -97,7 +97,7 @@ end
 
 -- A test of an unproven vendor price has to be cheap, on top of the limit on what you never sold.
 local function testFits(P, itemID, units, cash, sunk)
-  if P.money and cash * 100 > P.money * ns.Pricing.TEST_PERCENT then return false end
+  if P.money and cash * 100 > P:cash() * ns.Pricing.TEST_PERCENT then return false end
   return P:fits(itemID, units, cash, sunk)
 end
 
@@ -239,7 +239,7 @@ end
 function Deals.craft(P, recipe, opts)
   local itemID, yield = recipe.itemID, recipe.min or 1
   local unit = P:sell(itemID)
-  if not unit then return nil end
+  if not unit or P:keptAll(itemID) then return nil end
 
   local limit, why = craftLimit(recipe, opts)
   local demand, open = P:demand(itemID), P:wanted(itemID)
@@ -266,7 +266,7 @@ end
 function Deals.craftVendor(P, recipe, opts)
   local itemID, yield = recipe.itemID, recipe.min or 1
   local price = P:vendor(itemID)
-  if not price or price <= 0 then return nil end
+  if not price or price <= 0 or P:keptAll(itemID) then return nil end
 
   local limit, why = craftLimit(recipe, opts)
   local test = not P:vendorProven(itemID)
@@ -289,7 +289,7 @@ function Deals.craftVendor(P, recipe, opts)
 end
 
 function Deals.cooldown(P, recipe, readyAt, now)
-  if readyAt and readyAt > now then return nil end
+  if (readyAt and readyAt > now) or P:keptAll(recipe.itemID) then return nil end
   local basket = Deals.shop(P, needsFor(recipe, 1))
   if not basket then return nil end
 
@@ -318,7 +318,7 @@ end
 -- Buys whole cheap price steps only: what is left behind would be the competition.
 -- Without a play, the second result says whether the return or the gold was too small.
 function Deals.flip(P, itemID)
-  if P:bound(itemID) then return nil end
+  if P:bound(itemID) or P:keptAll(itemID) then return nil end
   local low = P:low(itemID)
   if not low or not P:mayReach(itemID, low / Deals.FLIP_BELOW, Deals.FLIP_DAYS) then return nil end
   local usual = P:usual(itemID)
@@ -374,7 +374,7 @@ end
 -- Without a play, the second result says whether the return or the gold was too small.
 function Deals.vendorFlip(P, itemID)
   local price, latest = P:vendor(itemID), P.market.latest[itemID]
-  if not price or not latest or P:bound(itemID) then return nil end
+  if not price or not latest or P:bound(itemID) or P:keptAll(itemID) then return nil end
   local test = not P:vendorProven(itemID)
   local single = test or not P:commodity(itemID)
 

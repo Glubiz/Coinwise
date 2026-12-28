@@ -78,6 +78,7 @@ end
 
 -- score ranks finds on one basis: a day's demand or 100 corpses. gain keeps the unit named in unit.
 local function find(a, fields)
+  if a.P:keptAll(fields.itemID) then return end
   fields.score = fields.score or fields.gain
   fields.confidence = fields.confidence or a.P:confidence(fields.itemID)
   fields.crowd = fields.crowd or crowd(a, fields.itemID)

@@ -8,6 +8,10 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - What to do with the goods you hold: list them, wait, lower the price or sell them to a vendor.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
+- **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character.
+- **Ready now** in the panel: profession cooldowns and the Salt Shaker across your characters on this realm and
+  faction, with a chat line at login. Each character shows up after it has logged in once and, for recipes, opened
+  its profession window.
 
 ## Install
 

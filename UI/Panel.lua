@@ -7,12 +7,12 @@ ns.Panel = Panel
 local WIDTH, PAD = 410, 18
 local CONTENT = WIDTH - 2 * PAD
 local GAIN = 134
-local COOLDOWNS, NEXT, FARMS, TRIES = 2, 3, 3, 3
+local COOLDOWNS, NEXT, FARMS, TRIES, READY = 2, 3, 3, 3, 3
 local TIMES = { { 30, "30 min" }, { 60, "1 hour" }, { 120, "2 hours" } }
 local MODES = { "town", "farm" }
 
 local window, request, flow
-local w = { times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries = {} }
+local w = { times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries = {}, ready = {} }
 local message
 
 local function say(text)
@@ -133,6 +133,15 @@ local function build()
     Theme.place(line.gain, line, CONTENT - GAIN, 17)
     w.next[i] = line
   end
+  w.readyTitle = Theme.text(window, 17, "accent", CONTENT)
+  for i = 1, READY do
+    local line = row(38, GAIN + 6)
+    line.gain = Theme.text(line, 18, "profit", GAIN, false, "RIGHT")
+    Theme.place(line.gain, line, CONTENT - GAIN, 17)
+    w.ready[i] = line
+  end
+  w.readyMore = Theme.text(window, 15, "secondary", CONTENT)
+  w.keep = Theme.button(window, CONTENT, 36, "control", "Keep back", function() ns.KeepView.toggle() end)
   w.farmTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, FARMS do w.farms[i] = farmButtons() end
   w.tryTitle = Theme.text(window, 17, "accent", CONTENT)
@@ -147,10 +156,10 @@ end
 
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
-    "here", "message", "half" }) do
+    "here", "message", "half", "readyTitle", "readyMore" }) do
     w[key]:Hide()
   end
-  for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries }) do
+  for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries, w.ready }) do
     for _, region in ipairs(group) do region:Hide() end
   end
 end
@@ -244,6 +253,29 @@ local function headline(P, play)
   flow.put(head, height, 10)
 end
 
+-- Cooldowns of other characters, and this one's Salt Shaker; this one's recipes are at the top already.
+local function readyNow(P)
+  local rows = ns.App.cooldowns(true)
+  if not rows[1] then return end
+  flow.y = flow.y + 6
+  flow.say(w.readyTitle, "Ready now", 6)
+  for i, line in ipairs(w.ready) do
+    local ready = rows[i]
+    if not ready then break end
+    line.icon:SetItem(ready.itemID)
+    line.title:SetText(ready.name .. ": " .. Theme.name(P, ready.itemID))
+    line.detail:SetText(ready.current and "Use your Salt Shaker." or ("Log in to " .. ready.name .. "."))
+    if ready.profit then
+      Theme.setGain(line.gain, ready.profit)
+    else
+      line.gain:SetText("No price yet")
+      Theme.color(line.gain, "secondary")
+    end
+    putRow(line)
+  end
+  flow.say(w.readyMore, rows[READY + 1] and (#rows - READY .. " more") or nil, 8)
+end
+
 local function town(P, result)
   for i, play in ipairs(result.first) do
     local frame = w.cooldowns[i]
@@ -258,7 +290,7 @@ local function town(P, result)
 
   local top = result.ranked[1]
   if not top then
-    if result.first[1] then return end
+    if result.first[1] or ns.Keep.nothing(P.money, P.kept) then return end
     local text = "Nothing pays after costs right now."
     if not next(ns.App.char().recipes) then
       text = text .. " Open your profession window once so Coinwise can read your recipes."
@@ -343,14 +375,19 @@ function Panel.draw()
   local P = ns.App.pricing()
   local result = ns.App.plays()
   local scanned = P.market.lastScan ~= nil
-  if P:full() then flow.say(w.half, ns.Deals.HALF, 10) end
+  local nothing = ns.Keep.nothing(P.money, P.kept)
+  local limit = nothing and Theme.coins(nothing) or P:full() and ns.Deals.HALF
+  if limit then flow.say(w.half, limit, 10) end
   if not scanned then flow.say(w.empty, "Scan at the auction house first.", 10) end
   if ns.App.db.settings.mode == "farm" then
     farming(P, result)
   elseif scanned then
     town(P, result)
   end
-  flow.say(w.message, message)
+  if ns.App.db.settings.mode == "town" then readyNow(P) end
+  flow.say(w.message, message, 8)
+  flow.y = flow.y + 6
+  flow.put(w.keep, 36, 6)
   local height = flow.y + PAD - 6
   window:SetHeight(height)
   window:SetScale(math.min(1, (UIParent:GetHeight() - 20) / height))

@@ -157,7 +157,7 @@ function Ranker.skips(P, ids)
   for _, itemID in ipairs(ids) do
     local flip, flipWhy = ns.Deals.flip(P, itemID)
     local vendorFlip, vendorWhy = ns.Deals.vendorFlip(P, itemID)
-    if not flip and not vendorFlip then
+    if not flip and not vendorFlip and not P:keptAll(itemID) then
       skips[#skips + 1] = { itemID = itemID, reason = whySkip(P, itemID, flipWhy, vendorWhy) }
     end
   end

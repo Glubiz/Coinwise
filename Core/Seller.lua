@@ -170,11 +170,17 @@ local function describe(P, itemID, args)
   local latest = P.market.latest[itemID]
   local listed = record and record.listed or latest and latest.mine or 0
   local paid, unit, mail = recorded(args.holdings, itemID)
+  if P:keptAll(itemID) then return nil end
   local inBags = args.count(itemID)
-  local qty = inBags + mail + listed
+  -- What is kept comes out of the units on hand, and they count as paid for first: no profit is claimed on a guess.
+  local kept = math.min(ns.Keep.units(P.keep, itemID), inBags + mail)
+  local free = inBags + mail - kept
+  inBags = math.min(inBags, free)
+  mail = free - inBags
+  local qty = free + listed
   if qty <= 0 then return nil end
-  local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = inBags + mail,
-    listed = listed, paid = math.min(paid, qty), unit = unit, low = P:low(itemID), usual = P:usual(itemID),
+  local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = free,
+    listed = listed, paid = math.max(0, math.min(paid - kept, qty)), unit = unit, low = P:low(itemID), usual = P:usual(itemID),
     sold = P:sold(itemID), moved = P:moved(itemID) }
   if unit then item.breakEven = Seller.breakEven(P, itemID, qty, unit) end
   item.ask = listed > 0 and ns.Ledger.asked(args.log, itemID, args.key, args.now) or nil

@@ -30,20 +30,26 @@ local BOUND = { [1] = true, [4] = true }
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
-    proofs = context.vendorSold or {},
+    proofs = context.vendorSold or {}, keep = context.keep, kept = ns.Keep.gold(context.keep),
     invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {},
     lessons = context.lessons or context.market, learned = {} }, Pricing)
 end
 
--- Copper carried; unlimited when the context does not say.
+-- What plans may spend: the carried gold less what is kept; unlimited when the context does not say.
 function Pricing:cash()
-  return self.money or math.huge
+  if not self.money then return math.huge end
+  return math.max(0, self.money - self.kept)
+end
+
+-- The gold a percent limit is taken of: carried plus `invested`, less what is kept.
+function Pricing:base(invested)
+  return math.max(0, self.money + invested - self.kept)
 end
 
 -- New money that may still go into goods for the auction house.
 function Pricing:room()
   if not self.money then return math.huge end
-  return math.floor((self.money + self.invested) * Pricing.INVESTED_PERCENT / 100 - self.invested)
+  return math.floor(self:base(self.invested) * Pricing.INVESTED_PERCENT / 100 - self.invested)
 end
 
 function Pricing:full()
@@ -300,14 +306,19 @@ function Pricing:net(id, unit, qty, plain)
   return math.floor(unit * qty * (1 - self.cut) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
+-- Units free to use as materials: what is kept back is not.
 function Pricing:owned(id)
-  return self.stock[id] or 0
+  return math.max(0, (self.stock[id] or 0) - ns.Keep.units(self.keep, id))
+end
+
+function Pricing:keptAll(id)
+  return ns.Keep.units(self.keep, id) == math.huge
 end
 
 -- Units you already have: bags, bank, mail and your auctions, seen by the last scan or posted since.
 function Pricing:held(id)
   local latest, record = self.market.latest[id], self.paid[id]
-  return self:owned(id) + math.max(latest and latest.mine or 0, record and record.listed or 0)
+  return (self.stock[id] or 0) + math.max(latest and latest.mine or 0, record and record.listed or 0)
 end
 
 -- Units a day you can still add, after what you already hold or have listed.
@@ -337,7 +348,7 @@ function Pricing:fits(id, units, cash, sunk, sales)
   -- Units without a paid record are taken to have cost what you paid last, or else what they would today.
   local each = record and record.unit > 0 and record.unit or (cash + sunk) / units
   local stuck = sunk + (record and record.unit * bought or 0) + (held - bought) * each
-  return math.floor(cash + stuck + 0.5) * 100 <= math.floor(self.money + stuck + 0.5) * Pricing.RISK_PERCENT
+  return math.floor(cash + stuck + 0.5) * 100 <= math.floor(self:base(stuck) + 0.5) * Pricing.RISK_PERCENT
 end
 
 -- The sale your own units would have made, and never nothing.

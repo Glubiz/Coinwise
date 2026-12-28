@@ -44,6 +44,7 @@ end
 function App.char()
   local char = ns.DB.char(App.db, GetRealmName() .. "-" .. UnitName("player"))
   char.level = UnitLevel("player")
+  char.realm, char.faction = GetRealmName(), UnitFactionGroup("player")
   if not char.holdings or char.paid or char.bought then ns.Holdings.migrate(char, App.marketKey(true)) end
   char.profit = char.profit or ns.Ledger.new(char.holdings, time())
   return char
@@ -97,8 +98,17 @@ function App.pricing()
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
-    money = GetMoney(),
+    money = GetMoney(), keep = App.char().keep,
     vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
+end
+
+-- Ready cooldowns across characters, priced by the faction market alone. `current` is left to the plan's own.
+function App.cooldowns(current)
+  local P = ns.Pricing.new({ market = ns.DB.market(App.db, App.marketKey(true)), items = App.db.items,
+    day = App.day(), now = time(), vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold,
+    unpriced = ns.Items.unpriced })
+  return ns.Cooldowns.ready({ P = P, chars = App.db.chars, now = time(), realm = GetRealmName(),
+    faction = UnitFactionGroup("player"), current = current and GetRealmName() .. "-" .. UnitName("player") })
 end
 
 function App.context(minutes)
@@ -181,6 +191,22 @@ end)
 ns.Events.on("PLAYER_LOGIN", function()
   ns.DB.trim(App.db, App.day(), time())
   remind()
+end)
+
+local told = false
+
+-- A reload is not a login.
+ns.Events.on("PLAYER_ENTERING_WORLD", function(isLogin)
+  if not isLogin or told then return end
+  told = true
+  App.char()
+  for _, row in ipairs(App.cooldowns()) do
+    if row.profit then
+      local item = App.db.items[row.itemID]
+      print("Coinwise: " .. (item and item.name or "item " .. row.itemID) .. " is ready on " .. row.name .. ".")
+      return
+    end
+  end
 end)
 
 ns.Events.on("AUCTION_HOUSE_SHOW", function()
