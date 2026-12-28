@@ -528,3 +528,38 @@ test("goods that cost nothing still cost nothing after a buyback", function()
   bags(m, { [1] = 5 })
   eq({ tied(ns), ns.Ledger.realTotal(ns.App.char().profit) }, { 0, 495 })
 end)
+
+test("a buyback matches the sale of as many units, and the dearest of several", function()
+  local function after(dear, cheap, back_)
+    local ns, m = boot()
+    m.fire("MERCHANT_SHOW")
+    local listed = {}
+    for i, lot in ipairs({ { dear, 40000 }, { cheap, 2000 } }) do
+      buy(ns, m, 1, lot[1], lot[2])
+      bags(m, { [1] = lot[1] })
+      listed[i] = { id = 1, price = 10 * lot[1], qty = lot[1] }
+      m.buyback = listed
+      m.fire("MERCHANT_UPDATE")
+      bags(m, { [1] = 0 })
+    end
+    BuybackItem(back_)
+    return tied(ns)
+  end
+  eq({ after(5, 20, 1), after(5, 20, 2) }, { 40000, 2000 })
+  eq(after(20, 20, 1), 40000, "the game does not say which, so the dearer one")
+end)
+
+test("crafted units and units from a merchant lost nothing yet either", function()
+  local ns, m = boot()
+  local log = ns.App.char().profit
+  ns.Ledger.lose(log, 2, 60, 2, 2, time())
+  ns.Ledger.lose(log, 1, 60, 2, 2, time())
+  bags(m, { [1] = 2, [2] = 2 })
+  m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5)
+  eq({ ns.Ledger.lost(log, 2).each, ns.Ledger.lost(log, 2).lowered }, { 20, 0 })
+  m.goods = { { itemID = 1, price = 50, stackCount = 1, numAvailable = -1 } }
+  BuyMerchantItem(1, 4)
+  m.money = m.money - 200
+  m.fire("PLAYER_MONEY")
+  eq({ ns.Ledger.lost(log, 1).each, ns.Ledger.lost(log, 1).lowered }, { 10, 0 })
+end)
