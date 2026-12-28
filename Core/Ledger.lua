@@ -139,29 +139,42 @@ function Ledger.vendored(log, day, itemID, qty, paid, cost, got)
   if #log.vendor > BUYBACK then table.remove(log.vendor, 1) end
 end
 
--- Bought back from a vendor: the sale did not happen. Answers how many units had been paid for and what they cost.
-function Ledger.boughtBack(log, itemID, qty)
-  for i = #log.vendor, 1, -1 do
-    local sale = log.vendor[i]
+-- The vendor sale a buyback of `qty` undoes: one of just as many units if there is, and the dearest of those.
+local function vendorSale(log, itemID, qty)
+  local best
+  for i, sale in ipairs(log.vendor) do
     if sale.itemID == itemID and sale.n >= qty then
-      local units = math.min(qty, sale.values.qty)
-      sale.n = sale.n - qty
-      if sale.n <= 0 then table.remove(log.vendor, i) end
-      if units == 0 then return 0, 0 end
-      local share, undo = units / sale.values.qty, {}
-      for field, value in pairs(sale.values) do
-        undo[field], sale.values[field] = -value * share, value * (1 - share)
+      local other = best and log.vendor[best]
+      local exact, before = sale.n == qty, other and other.n == qty
+      if not other or exact and not before
+        or exact == before and sale.values.cost / sale.n >= other.values.cost / other.n then
+        best = i
       end
-      if undo.planned < 0 and sale.plan then
-        table.insert(log.plans, 1, { itemID = itemID, recipeID = sale.plan.recipeID, units = -undo.planned,
-          left = -undo.planned, each = undo.expected / undo.planned, unit = sale.plan.unit, t = sale.plan.t, parts = {} })
-      end
-      -- Its day may be gone by now; the total still counts it.
-      book(log, sale.day, itemID, undo)
-      return units, -undo.cost
     end
   end
-  return 0, 0
+  return best
+end
+
+-- Bought back from a vendor: the sale did not happen. Answers how many units had been paid for and what they cost.
+function Ledger.boughtBack(log, itemID, qty)
+  local i = vendorSale(log, itemID, qty)
+  if not i then return 0, 0 end
+  local sale = log.vendor[i]
+  local units = math.min(qty, sale.values.qty)
+  sale.n = sale.n - qty
+  if sale.n <= 0 then table.remove(log.vendor, i) end
+  if units == 0 then return 0, 0 end
+  local share, undo = units / sale.values.qty, {}
+  for field, value in pairs(sale.values) do
+    undo[field], sale.values[field] = -value * share, value * (1 - share)
+  end
+  if undo.planned < 0 and sale.plan then
+    table.insert(log.plans, 1, { itemID = itemID, recipeID = sale.plan.recipeID, units = -undo.planned,
+      left = -undo.planned, each = undo.expected / undo.planned, unit = sale.plan.unit, t = sale.plan.t, parts = {} })
+  end
+  -- Its day may be gone by now; the total still counts it.
+  book(log, sale.day, itemID, undo)
+  return units, -undo.cost
 end
 
 local NOTHING = { each = 0, lowered = 0, again = 0 }

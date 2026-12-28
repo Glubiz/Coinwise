@@ -451,6 +451,7 @@ ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
   if ns.Events.secret(unit) or unit ~= "player" or ns.Events.secret(spellID) then return end
   local recipe = App.char().recipes[spellID]
   if not recipe then return end
+  ns.Ledger.restock(App.char().profit, recipe.itemID, held(recipe.itemID), recipe.min or 1)
   ns.Holdings.craft(App.char().holdings, holdings(App.marketKey()), recipe,
     function(itemID) return carried(itemID) - (used[itemID] or 0) end, time())
   for _, reagent in ipairs(recipe.reagents) do used[reagent[1]] = (used[reagent[1]] or 0) + reagent[2] end
@@ -473,6 +474,7 @@ local function confirmMerchantBuys()
     if not paid and GetTime() - buy.t <= MERCHANT_SECONDS then return end
     table.remove(merchantBuys, 1)
     if paid then
+      ns.Ledger.restock(App.char().profit, buy.itemID, held(buy.itemID), buy.qty)
       ns.Holdings.add(holdings(App.marketKey()), buy.itemID, buy.qty, buy.cost, time())
       for _, later in ipairs(merchantBuys) do later.money = later.money - buy.cost end
       forget()
