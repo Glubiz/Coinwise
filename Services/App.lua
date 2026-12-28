@@ -166,8 +166,8 @@ function App.discoveries()
     observed = App.db.observed, farms = farms() })
 end
 
--- What you hold or have listed in this market, with advice. Bound copies in the bags cannot be sold.
-function App.goods()
+-- What the Sell advice is worked out from. Bound copies in the bags cannot be sold.
+local function saleArgs()
   local bound, char = {}, App.char()
   for bag = 0, 5 do
     for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -175,8 +175,19 @@ function App.goods()
       if info and info.isBound then bound[info.itemID] = (bound[info.itemID] or 0) + (info.stackCount or 1) end
     end
   end
-  return ns.Seller.list(App.pricing(), { holdings = char.holdings, key = App.marketKey(), log = char.profit,
-    now = time(), count = function(itemID) return math.max(0, carried(itemID) - (bound[itemID] or 0)) end })
+  return { holdings = char.holdings, key = App.marketKey(), log = char.profit,
+    now = time(), count = function(itemID) return math.max(0, carried(itemID) - (bound[itemID] or 0)) end }
+end
+
+-- What you hold or have listed in this market, with advice.
+function App.goods()
+  return ns.Seller.list(App.pricing(), saleArgs())
+end
+
+-- The same advice for the pinned product, as if the pin had set none aside; and the pricing it came from.
+function App.sale(itemID)
+  local P = App.pricing(true)
+  return ns.Seller.item(P, itemID, saleArgs()), P
 end
 
 local function reminderText(P, itemID, reminder)
@@ -307,7 +318,7 @@ end
 
 local function record(itemID, qty, total)
   trim()
-  if held(itemID) == 0 then ns.Ledger.forgetLost(App.char().profit, itemID) end
+  ns.Ledger.restock(App.char().profit, itemID, held(itemID), qty)
   ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
@@ -415,8 +426,8 @@ ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
 end)
 
 ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
-  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty, time())
-  ns.Ledger.boughtBack(App.char().profit, itemID, qty, cost)
+  local units, cost = ns.Ledger.boughtBack(App.char().profit, itemID, qty)
+  ns.Holdings.boughtBack(App.char().holdings, itemID, qty, units, cost, time())
   forget()
 end)
 

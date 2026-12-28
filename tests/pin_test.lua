@@ -575,3 +575,54 @@ test("returned auctions of kept goods are still booked and learned from", functi
   -- The two in the mail and the three in the bags, kept or not.
   eq(ns.App.pricing():held(BAG), 5)
 end)
+
+-- The Sell tab's advice for the bags, were none set aside, beside what the pin's sell step is given.
+local function advice(ns)
+  local state = ns.Pins.state()
+  eq(current(ns), "sell")
+  local paused = ns.App.char().pin
+  ns.App.char().pin = nil
+  local tab = sellItem(ns, BAG)
+  ns.App.char().pin = paused
+  eq({ state.sale.verdict, state.sale.headline, state.sale.reason }, { tab.verdict, tab.headline, tab.reason })
+  local headline, reason = ns.Seller.said(state.pricing, state.sale)
+  return state.sale.verdict, headline, reason
+end
+
+test("the pin's sell step says what the Sell tab says: list, wait and scan first", function()
+  local ns, m = crafted()
+  local latest = market(ns).latest[BAG]
+  eq({ advice(ns) }, { "list", "List 4 now at 20s each", "The price is about as usual." })
+  latest.tiers = { { 1500, 500 } }
+  local verdict, headline = advice(ns)
+  eq({ verdict, headline }, { "wait", "Wait for a better price" })
+  latest.tiers = { { 2000, 500 } }
+  latest.t = m.now - 7200
+  eq({ select(2, advice(ns)) }, { "Scan before you list", "This price may be out of date." })
+end)
+
+test("the pin's sell step says what the Sell tab says: sell to a vendor, or try one", function()
+  local ns, m = crafted()
+  ns.App.db.items[BAG].vendor = 5000
+  local verdict, headline = advice(ns)
+  eq({ verdict, headline }, { "test", "Sell 1 to a vendor first" })
+  ns.App.db.vendorSeen[BAG], ns.App.db.vendorSold[BAG] = 5000, { t = m.now, claim = 5000 }
+  verdict, headline = advice(ns)
+  eq({ verdict, headline }, { "vendor", "Sell 4 to a vendor" })
+end)
+
+test("a pin's sell step has nothing to sell when the product is kept", function()
+  local ns = crafted()
+  ns.App.char().keep = { items = { [BAG] = "all" } }
+  local state = ns.Pins.state()
+  eq({ state.current.key, state.sale }, { "sell" })
+end)
+
+test("a pinned craft is not refused for the least deposit on its first one", function()
+  local ns = pinned()
+  -- One bag alone would not earn 10% after that 1s deposit; the four together do.
+  market(ns).latest[CLOTH].tiers = { { 50, 500 } }
+  market(ns).latest[BAG].tiers = { { 200, 500 } }
+  local state = ns.Pins.state()
+  eq({ state.why, state.play and state.play.qty }, { nil, 4 })
+end)

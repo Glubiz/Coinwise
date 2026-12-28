@@ -80,12 +80,7 @@ end
 local function stepTitle(P, pin, step)
   if step.kind == "mail" then return "Collect it from the mail" end
   if step.kind == "craft" then return "Craft " .. pin.qty end
-  if step.kind == "sell" then
-    if pin.toVendor then return "Sell them to a vendor" end
-    -- The Sell tab's price, and like it none from an old one.
-    local unit = not ns.Seller.old(P, pin.itemID) and ns.Seller.lowest(P, pin.itemID)
-    return unit and ("List them for " .. Theme.money(unit) .. " each") or "List them on the auction house"
-  end
+  if step.kind == "sell" then return "Sell them" end
   if #step.materials > 1 then return "Buy " .. #step.materials .. " materials" end
   local material = step.materials[1]
   return "Buy " .. material.buy + material.vendor .. " x " .. name(P, material.itemID) ..
@@ -119,6 +114,32 @@ local function toVendor()
   return "Go to a vendor", function() say("Open any vendor that trades it.") end
 end
 
+local function showInAuction(pin)
+  return atAuction("Show in auction house", function()
+    local ok, text = ns.Buyer.openNative(pin.itemID)
+    say(ok and "Shown in the auction house." or text)
+  end)
+end
+
+-- The last step's line, button and action follow the Sell tab's advice for the product.
+local function sellAction(P, state, step)
+  local pin, item = state.pin, state.sale
+  local going = step.qty .. " to go"
+  if not item then
+    if state.pricing and state.pricing:keptByPlayer(pin.itemID) then
+      return "You keep " .. name(P, pin.itemID) .. " back, so there is nothing to sell."
+    end
+    if pin.toVendor then return going, toVendor() end
+    return going, showInAuction(pin)
+  end
+  local _, reason, old, outdated = ns.Seller.said(state.pricing, item)
+  if old then return reason, atAuction("Scan now", function() Theme.startScan() end) end
+  if item.verdict == "list" or item.verdict == "lower" then return going .. ", for 48 hours", showInAuction(pin) end
+  local detail = Theme.coins(reason .. (outdated and " " .. outdated or ""))
+  if item.verdict == "vendor" or item.verdict == "test" then return detail, toVendor() end
+  return detail
+end
+
 -- The current step's line under its title, its button, and what that does.
 local function action(P, state, step)
   local pin = state.pin
@@ -141,14 +162,7 @@ local function action(P, state, step)
   if step.kind == "craft" then
     return step.qty .. " to go, in your profession window", "Craft", function() craft(pin, step.qty) end
   end
-  local detail = step.qty .. " to go"
-  if pin.toVendor then return detail, toVendor() end
-  local old = ns.Seller.old(ns.App.pricing(true), pin.itemID)
-  detail = detail .. (old and ". Scan before you list." or ", for 48 hours")
-  return detail, atAuction("Show in auction house", function()
-    local ok, text = ns.Buyer.openNative(pin.itemID)
-    say(ok and "Shown in the auction house." or text)
-  end)
+  return sellAction(P, state, step)
 end
 
 local function drawStep(frame, P, state, step)
@@ -159,7 +173,14 @@ local function drawStep(frame, P, state, step)
   frame.line:SetShown(not current)
   frame.check:SetShown(step.done)
   frame.box:SetScript("OnClick", function() ns.Pins.tick(step.key) end)
-  frame.title:SetText(stepTitle(P, state.pin, step))
+  local heading = stepTitle(P, state.pin, step)
+  if current and step.kind == "sell" and state.sale then
+    heading = Theme.coins((ns.Seller.said(state.pricing, state.sale)))
+  end
+  -- Advice on selling is longer than the other steps' lines.
+  frame.title:SetMaxLines(current and 3 or 2)
+  frame.detail:SetMaxLines(current and 8 or 2)
+  frame.title:SetText(heading)
   Theme.color(frame.title, step.done and "secondary" or "text")
   local detail, label, onClick
   if current then detail, label, onClick = action(P, state, step) end

@@ -2541,7 +2541,7 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   m.wait()
   local crafts = ns.App.char().pin.qty
   for _, text in ipairs({ "Your plan", "Craft " .. crafts .. " x " .. LONG, "Buy " .. 2 * crafts .. " x",
-    "Collect it from the mail", "List them for", "Prices are checked again before you buy anything.", "Unpin",
+    "Collect it from the mail", "Sell them", "Prices are checked again before you buy anything.", "Unpin",
     "Pause" }) do
     has(panel(), text)
   end
@@ -2588,7 +2588,7 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   latest.rival = low + 10000
   ns.Events.fire("DATA_CHANGED")
   m.wait()
-  has(panel(), "List them for " .. ns.Format.money(low + 10000) .. " each")
+  has(panel(), "now at " .. ns.Format.money(low + 10000) .. " each")
   has(panel(), "for 48 hours")
   local listed
   for _, item in ipairs(ns.App.goods()) do
@@ -2598,8 +2598,9 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   latest.t = m.now - 7200
   ns.Events.fire("DATA_CHANGED")
   m.wait()
-  has(panel(), "Scan before you list.")
-  eq(allText(panel()):find("List them for", 1, true), nil)
+  has(panel(), "Scan before you list")
+  has(panel(), "This price may be out of date.")
+  eq(allText(panel()):find(" now at ", 1, true), nil)
   latest.t, latest.rival = seen, nil
   ns.Events.fire("DATA_CHANGED")
   m.wait()
@@ -2607,7 +2608,7 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   m.wait()
   local box
   for _, r in ipairs(regions) do
-    if r.kind == "Button" and r.parent == step("List them for") and r.w == 24 then box = r end
+    if r.kind == "Button" and r.parent == step("Show in auction house").parent and r.w == 24 then box = r end
   end
   box.scripts.OnClick(box)
   tallest(m, "pinned, done")

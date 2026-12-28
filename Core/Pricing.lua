@@ -316,6 +316,11 @@ function Pricing:net(id, unit, qty, plain, deposit)
   return math.floor(unit * qty * (1 - self.cut) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
+-- A deposit without the 1s a post costs at least, whatever its size: for comparing one more unit with one less.
+function Pricing:stepDeposit(id, qty)
+  return math.max(1, depositShare(self, id, qty, DEPOSIT), self:deposit(id, qty) - LEAST_DEPOSIT + 1)
+end
+
 -- Units free to use as materials: what is kept back is not.
 function Pricing:owned(id)
   return math.max(0, (self.stock[id] or 0) - ns.Keep.units(self.keep, id))

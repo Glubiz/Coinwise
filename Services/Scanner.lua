@@ -254,7 +254,7 @@ local function searched(itemID)
   end
   local seller
   if alts then seller = rival or false end
-  latest[itemID] = { t = time(), checked = full and time() or nil, qty = qty, tiers = tiers,
+  latest[itemID] = { t = time(), checked = full and time() or nil, part = not full or nil, qty = qty, tiers = tiers,
     mine = mine > 0 and mine or nil, rival = seller }
   ns.Pricing.watch(ns.DB.market(ns.App.db, ns.App.marketKey()), itemID, ns.App.day(), tiers)
   ns.Events.fire("LIVE_PRICE", itemID)

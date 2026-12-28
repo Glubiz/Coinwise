@@ -207,6 +207,7 @@ test("auctions of your other characters stay buyable but are no rivals", functio
   local mine = { unitPrice = 45, quantity = 10, numOwnerItems = 4, containsAccountItem = true }
   local latest = look({ alt, mine, { unitPrice = 50, quantity = 3, numOwnerItems = 0 } })
   eq({ latest.tiers, latest.qty, latest.rival }, { { { 40, 10 }, { 45, 6 }, { 50, 3 } }, 19, 45 })
+  eq({ latest.checked ~= nil, latest.part }, { true, nil })
   eq(look({ alt }).rival, false)
   eq(look({ { unitPrice = 50, quantity = 3, numOwnerItems = 0 } }).rival, nil)
 end)

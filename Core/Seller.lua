@@ -72,6 +72,14 @@ function Seller.old(P, itemID)
   return not latest or not latest.t or latest.t > P.now or P.now - latest.t > Seller.OLD_SECONDS
 end
 
+-- The headline and reason to show, whether a price to list at is too old to act on, and a note on an old price.
+function Seller.said(P, item)
+  local old = Seller.old(P, item.itemID)
+  if old and item.price ~= nil then return "Scan before you list", "This price may be out of date.", true end
+  local note = old and item.verdict == "wait" and "This price may be out of date. Scan again before you list."
+  return item.headline, item.reason, false, note or nil
+end
+
 -- The cheapest ask of anyone but your own characters.
 local function rivalLow(P, itemID)
   local latest = P.market.latest[itemID]
@@ -166,6 +174,12 @@ local function advise(P, item, args)
     local lost = deposit or P:deposit(itemID, item.listed) / item.listed
     local why = whyLeave(P, item, low, lost, args.now)
     if why then return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) .. ". " .. why) end
+    -- A scan does not tell whose auctions these are.
+    local latest = P.market.latest[itemID]
+    if not latest.checked and not latest.part then
+      return verdict(item, "wait", "Check the price first", "Others ask " .. money(low) ..
+        ", but that may be your own other character. Click this item in the list to look it up.")
+    end
     figures(item, item.relist, low, P.cut, lost * item.relist)
     item.price, item.lostDeposit = low, true
     return verdict(item, "lower", "List " .. item.relist .. " again at " .. money(low) .. " each", "You ask " .. money(ask) ..
@@ -243,6 +257,9 @@ local function describe(P, itemID, args)
   end
   return item
 end
+
+-- The advice for one item, or nil when there is nothing to say about it.
+Seller.item = describe
 
 -- args: holdings (all markets), key (this market), log, now and count(itemID), the units carried or in the bank.
 function Seller.list(P, args)

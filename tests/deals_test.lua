@@ -581,3 +581,17 @@ test("the real deposit only ever makes buying more careful", function()
   if os.getenv("SHOW") then print("removed " .. removed .. " of " .. planned) end
   assert(removed > 0 and removed < planned)
 end)
+
+test("the least deposit is paid once by a batch of cheap crafts, not by its first one", function()
+  local function craft(material, product, listed)
+    local w = h.world()
+    w.put(1, { tiers = { { material, 20000 } }, days = 6, vendor = 1 })
+    w.put(2, { tiers = { { product, listed } }, days = 6, vendor = 5 })
+    return w.ns.Deals.craft(w.P, recipe(1, 2, { { 1, 1 } }))
+  end
+  local p = craft(8, 30, 5000)
+  eq({ p.qty, total(p.sum) }, { 200, p.gain })
+  assert(p.gain >= 2500, "about 26s: " .. p.gain)
+  -- Too few sell to earn the deposit back.
+  eq(craft(8, 30, 20), nil)
+end)

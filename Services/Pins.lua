@@ -79,6 +79,7 @@ local function inspect(pin)
     end
   end
   if not state.current then return state end
+  if state.current.kind == "sell" then state.sale, state.pricing = ns.App.sale(pin.itemID) end
   if lost(pin) then
     state.lost, state.why = true, "You no longer know this recipe."
     return state

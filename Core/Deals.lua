@@ -250,14 +250,16 @@ function Deals.craft(P, recipe, opts)
     if open < demand then why = why .. " What you already have or listed counts against it." end
   end
 
-  local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
-    return P:net(itemID, unit, n * yield)
+  -- The least deposit is paid once, so the batch has to earn it and not the first craft.
+  local crafts, basket, _, limitWhy = batch(P, recipe, limit, why, function(n)
+    return P:net(itemID, unit, n * yield, false, P:stepDeposit(itemID, n * yield))
   end, function(n, cash, sunk)
     return P:fits(itemID, n * yield, cash, sunk, true)
   end)
   if crafts == 0 then return nil end
 
-  local sum = auctionSale(P, itemID, unit, crafts * yield)
+  local sum, worth = auctionSale(P, itemID, unit, crafts * yield)
+  if not Deals.pays(worth - basket.cost, basket.cost) then return nil end
   return craftPlay(P, recipe, "craft", crafts, basket, {
     gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy, cut = P.cut,
     reason = "Sells for about " .. money(unit) .. " each on the auction house.",
@@ -464,13 +466,13 @@ local function onHold(P, pin)
 end
 
 -- The most crafts up to `left` where each one past the `k` you can make now pays on its own, and their basket.
-local function paying(P, pin, recipe, k, worth)
+local function paying(P, pin, recipe, k, stepWorth)
   local crafts, basket = k, k > 0 and Deals.shop(P, needsFor(recipe, k)) or nil
   for n = k + 1, ns.Pin.left(pin) do
     local nextBasket = Deals.shop(P, needsFor(recipe, n))
     if not nextBasket then break end
     local added = nextBasket.cost - (basket and basket.cost or 0)
-    if not Deals.pays(worth(n * pin.yield) - worth((n - 1) * pin.yield) - added, added) then break end
+    if not Deals.pays(stepWorth(n * pin.yield) - stepWorth((n - 1) * pin.yield) - added, added) then break end
     crafts, basket = n, nextBasket
   end
   if crafts > k then return crafts, basket end
@@ -531,9 +533,17 @@ function Deals.pinned(P, pin, recipe, have)
     if not Deals.pays(worth(left * pin.yield) - whole.cost - math.max(0, own), cash > 0 and cash or whole.cost) then
       return refuse(NO_LONGER)
     end
-    crafts, basket = paying(P, pin, recipe, k, worth)
+    -- As in a new plan, the least deposit is paid once, so the whole batch has to earn it and not the first craft.
+    crafts, basket = paying(P, pin, recipe, k, function(n)
+      if pin.toVendor or n == 0 then return worth(n) end
+      return P:net(itemID, unit, n, false, P:stepDeposit(itemID, n))
+    end)
     if not crafts then return refuse(NO_LONGER) end
     units = crafts * pin.yield
+    local paid = basket.cost - basket.ownedCost
+    if not Deals.pays(worth(units) - basket.cost - math.max(0, own), paid > 0 and paid or basket.cost) then
+      return refuse(NO_LONGER)
+    end
   else
     local latest = P.market.latest[itemID]
     local cost, filled, top = ns.Ladder.take(latest and latest.tiers, missing)

@@ -10,9 +10,9 @@ local COLOR = { list = "profit", lower = "warn", vendor = "profit", test = "acce
 local w = { facts = {} }
 local list, redraw, cache, current, message
 
--- Listing at a price that may be out of date is no advice.
 local function stale(P, item)
-  return item.price ~= nil and ns.Seller.old(P, item.itemID)
+  local _, _, old = ns.Seller.said(P, item)
+  return old
 end
 
 local function show()
@@ -170,12 +170,11 @@ local function drawDetail(P, item)
   local name = w.name:GetStringHeight()
   Theme.place(w.name, w.detail, 74, math.max(0, math.floor((60 - name) / 2)))
   flow.y = math.max(60, name) + 10
-  local old = stale(P, item)
-  flow.say(w.old, item.verdict == "wait" and ns.Seller.old(P, item.itemID) and
-    "This price may be out of date. Scan again before you list." or nil, 6)
+  local headline, reason, old, outdated = ns.Seller.said(P, item)
+  flow.say(w.old, outdated, 6)
   Theme.color(w.headline, old and "text" or COLOR[item.verdict])
-  flow.say(w.headline, old and "Scan before you list" or Theme.coins(item.headline), 6)
-  flow.say(w.reason, old and "This price may be out of date." or Theme.coins(item.reason), 10)
+  flow.say(w.headline, Theme.coins(headline), 6)
+  flow.say(w.reason, Theme.coins(reason), 10)
   local figures = item.back ~= nil and not old
   w.figures:SetShown(figures)
   if figures then
