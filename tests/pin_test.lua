@@ -527,3 +527,51 @@ test("random keeping, pinning and buying over 60 rounds stays within the limits"
     end
   end
 end)
+
+local function sellItem(ns, itemID)
+  for _, item in ipairs(ns.App.goods()) do
+    if item.itemID == itemID then return item end
+  end
+end
+
+-- Four bags made for the pin, in the bags.
+local function crafted()
+  local ns, m = pinned()
+  bags(m, { [CLOTH] = 8, [THREAD] = 4 })
+  for _ = 1, 4 do m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", RECIPE) end
+  bags(m, { [CLOTH] = 0, [THREAD] = 0, [BAG] = 4 })
+  return ns, m
+end
+
+test("Sell advises only what is neither kept nor set aside by the pin", function()
+  local ns, m = crafted()
+  eq(sellItem(ns, BAG), nil)
+  bags(m, { [BAG] = 6 })
+  eq(sellItem(ns, BAG).free, 2)
+  ns.App.char().keep = { items = { [BAG] = 1 } }
+  eq(sellItem(ns, BAG).free, 1)
+  -- What comes back unsold is the pin's again.
+  ns.App.char().keep = nil
+  bags(m, { [BAG] = 2 })
+  ns.Events.fire("LISTED", BAG, 2)
+  bags(m, { [BAG] = 0 })
+  ns.Events.fire("LISTED", BAG, 2)
+  eq(ns.Pins.state().current, nil)
+  ns.Events.fire("AUCTION_RETURNED", BAG, 2, "cancelled")
+  bags(m, { [BAG] = 2 })
+  -- The sell step is open again, and Sell says nothing about the two.
+  eq({ ns.App.char().pin.listed, current(ns) }, { 2, "sell" })
+  eq(sellItem(ns, BAG), nil)
+end)
+
+test("returned auctions of kept goods are still booked and learned from", function()
+  local ns, m = setup()
+  ns.App.char().keep = { items = { [BAG] = "all" } }
+  bags(m, { [BAG] = 3 })
+  ns.Events.fire("AUCTION_RETURNED", BAG, 2, "expired")
+  local log = ns.App.char().profit
+  eq({ ns.Ledger.lost(log, BAG).each > 0, #ns.DB.market(ns.App.db, ns.App.marketKey(true)).misses[BAG] },
+    { true, 1 })
+  -- The two in the mail and the three in the bags, kept or not.
+  eq(ns.App.pricing():held(BAG), 5)
+end)

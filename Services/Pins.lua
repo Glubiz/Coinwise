@@ -139,20 +139,25 @@ local function sold(itemID, qty, toVendor)
   observe(pin)
   local counted = math.max(0, math.min(qty, ns.Pin.made(pin) - pin.listed))
   pin.listed = pin.listed + counted
-  if toVendor then pin.vendored = (pin.vendored or 0) + counted end
+  local by = toVendor and "vendored" or "posted"
+  pin[by] = (pin[by] or 0) + counted
+  changed()
+end
+
+-- Units that came back, from a vendor or unsold, are not listed or sold after all.
+local function returned(itemID, qty, by)
+  local pin = Pins.get()
+  if not pin or pin.itemID ~= itemID then return end
+  local back = math.min(qty, pin[by] or 0)
+  pin.listed, pin[by] = pin.listed - back, (pin[by] or 0) - back
   changed()
 end
 
 ns.Events.listen("LISTED", function(itemID, qty) sold(itemID, qty) end)
 ns.Events.listen("VENDOR_SOLD", function(itemID, qty) sold(itemID, qty, true) end)
 
-ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
-  local pin = Pins.get()
-  if not pin or pin.itemID ~= itemID then return end
-  local back = math.min(qty, pin.vendored or 0)
-  pin.listed, pin.vendored = pin.listed - back, (pin.vendored or 0) - back
-  changed()
-end)
+ns.Events.listen("VENDOR_RETURNED", function(itemID, qty) returned(itemID, qty, "vendored") end)
+ns.Events.listen("AUCTION_RETURNED", function(itemID, qty) returned(itemID, qty, "posted") end)
 
 -- Mail arriving in the bags changes no total, so the steps are compared to tell the panel.
 local seen

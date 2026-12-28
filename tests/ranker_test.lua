@@ -99,7 +99,7 @@ end)
 test("tests of unproven vendor prices rank last, three at most, and displace no auction play", function()
   local w = setup()
   for id = 1, 5 do w.put(id, { vendor = 100000 * id, tiers = { { 100, 10 } } }) end
-  w.put(100, { vendor = 90000, tiers = { { 9500, 500 } }, days = 6, sold = 400 })
+  w.put(100, { vendor = 30000, tiers = { { 9500, 500 } }, days = 6, sold = 400 })
   local result = plays(w, "farm", 60)
   eq(ids(result.ranked), { "farm:rich", "craft:1", "vendorflip:300", "vendorflip:5", "vendorflip:4", "vendorflip:3" })
 end)

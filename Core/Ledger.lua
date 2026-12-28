@@ -2,7 +2,7 @@ local _, ns = ...
 
 -- What trading really earned, for one character. days holds one entry per item and day, total everything since the
 -- log began, plans what Coinwise expected of goods not sold yet, posts your auctions with their price and deposit,
--- and vendor the last vendor sales, which can still be bought back.
+-- vendor the last vendor sales, which can still be bought back, and lost what coming back cost the goods still held.
 local Ledger = {}
 ns.Ledger = Ledger
 
@@ -89,6 +89,8 @@ end
 
 -- price and deposit are for one unit; either may be unknown.
 function Ledger.post(log, itemID, key, qty, price, deposit, now)
+  local lost = Ledger.lost(log, itemID)
+  if lost.again > 0 then lost.again, lost.relisted = math.max(0, lost.again - qty), now end
   log.posts[itemID] = log.posts[itemID] or {}
   table.insert(log.posts[itemID], { n = qty, key = key, price = price, deposit = deposit, t = now })
 end
@@ -161,7 +163,33 @@ function Ledger.boughtBack(log, itemID, qty, cost)
   end
 end
 
--- Auctions that expired or were cancelled: their deposit is gone.
+local NOTHING = { each = 0, lowered = 0, again = 0 }
+
+-- What auctions coming back cost the units held: each (deposits lost, a unit), lowered (times cancelled), again
+-- (cancelled units not listed anew yet), relisted (when units were last cancelled or listed again) and t.
+function Ledger.lost(log, itemID)
+  return log.lost and log.lost[itemID] or NOTHING
+end
+
+-- `held` units are left to earn `deposit` back. Cancelling twice within a day is one time.
+function Ledger.lose(log, itemID, deposit, held, cancelled, now)
+  log.lost = log.lost or {}
+  local lost = log.lost[itemID] or { each = 0, lowered = 0, again = 0 }
+  log.lost[itemID] = lost
+  lost.each = lost.each + deposit / math.max(1, held)
+  lost.t = now
+  if cancelled == 0 then return end
+  if not lost.relisted or now - lost.relisted >= DAY then lost.lowered = lost.lowered + 1 end
+  lost.again, lost.relisted = lost.again + cancelled, now
+end
+
+-- None are held any more, so the next ones start afresh.
+function Ledger.forgetLost(log, itemID)
+  if log.lost then log.lost[itemID] = nil end
+end
+
+-- Auctions that expired or were cancelled: their deposit is gone. Answers how much was, and for how many units that
+-- is not known.
 function Ledger.returned(log, day, itemID, qty, now)
   local left, lost, unknown = qty, 0, 0
   while left > 0 and log.posts[itemID] do
@@ -176,6 +204,7 @@ function Ledger.returned(log, day, itemID, qty, now)
   local entry = book(log, day, itemID, { back = qty, lost = lost, unknown = unknown + left, rounds = round,
     plannedReal = planOf(log, itemID) and -lost or 0 })
   entry.backAt = now
+  return lost, unknown + left
 end
 
 -- The highest price you ask among auctions still running in the market, and what one unit's deposit was. The third
@@ -193,7 +222,7 @@ function Ledger.asked(log, itemID, key, now)
   return price, deposit, ended == true
 end
 
--- Units that came back unsold. The same moment is one round.
+-- Units that expired unsold. The same moment is one round.
 function Ledger.miss(market, itemID, qty, now)
   market.misses = market.misses or {}
   market.misses[itemID] = market.misses[itemID] or {}
@@ -281,5 +310,8 @@ function Ledger.trim(log, day, now)
       if posts[i].t < now - POST_SECONDS then table.remove(posts, i) end
     end
     if #posts == 0 then log.posts[itemID] = nil end
+  end
+  for itemID, lost in pairs(log.lost or {}) do
+    if lost.t < now - PLAN_SECONDS then log.lost[itemID] = nil end
   end
 end

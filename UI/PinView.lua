@@ -82,7 +82,8 @@ local function stepTitle(P, pin, step)
   if step.kind == "craft" then return "Craft " .. pin.qty end
   if step.kind == "sell" then
     if pin.toVendor then return "Sell them to a vendor" end
-    local unit = P:sell(pin.itemID)
+    -- The Sell tab's price, and like it none from an old one.
+    local unit = not ns.Seller.old(P, pin.itemID) and ns.Seller.lowest(P, pin.itemID)
     return unit and ("List them for " .. Theme.money(unit) .. " each") or "List them on the auction house"
   end
   if #step.materials > 1 then return "Buy " .. #step.materials .. " materials" end
@@ -142,6 +143,8 @@ local function action(P, state, step)
   end
   local detail = step.qty .. " to go"
   if pin.toVendor then return detail, toVendor() end
+  local old = ns.Seller.old(ns.App.pricing(true), pin.itemID)
+  detail = detail .. (old and ". Scan before you list." or ", for 48 hours")
   return detail, atAuction("Show in auction house", function()
     local ok, text = ns.Buyer.openNative(pin.itemID)
     say(ok and "Shown in the auction house." or text)

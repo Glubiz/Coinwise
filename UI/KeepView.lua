@@ -9,6 +9,8 @@ local CONTENT = WIDTH - 2 * PAD
 local ROWS, ROW_HEIGHT, LIST_TOP = 6, 59, 264
 
 local window, request
+-- How long after the last key the typed gold counts, as a click outside need not leave the box.
+local TYPED_SECONDS = 2
 local w = { rows = {} }
 local offset = 0
 
@@ -172,13 +174,21 @@ local function build()
   local label = Theme.text(w.card, 16, "text", 180)
   label:SetText("Always keep")
   Theme.place(label, w.card, 14, 25)
-  -- An empty box keeps the old amount, and half a number is never taken.
-  w.gold = box(w.card, 96, nil, function(text)
+  -- An empty box keeps the old amount.
+  local function apply(text)
     local copper = text:match("%d") and ns.Keep.parseGold(text)
     if not copper or copper == ns.Keep.gold(keep()) then return end
     keep().gold = copper
     changed()
-  end)
+  end
+  local keys = 0
+  w.gold = box(w.card, 96, function(self)
+    keys = keys + 1
+    local last = keys
+    C_Timer.After(TYPED_SECONDS, function()
+      if last == keys then apply(self:GetText() or "") end
+    end)
+  end, apply)
   Theme.place(w.gold, w.card, CONTENT - 138, 12)
   local coin = w.card:CreateTexture(nil, "ARTWORK")
   coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")

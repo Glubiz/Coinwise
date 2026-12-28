@@ -33,7 +33,7 @@ function Pin.valid(pin)
   end
   if not (all(pin.got, count) and all(pin.manual, mark) and pin.materials[1]) then return false end
   if pin.recipeID ~= nil and not count(pin.recipeID) then return false end
-  for _, key in ipairs({ "cast", "grown", "seen", "vendored" }) do
+  for _, key in ipairs({ "grown", "seen", "vendored", "posted" }) do
     if pin[key] ~= nil and not count(pin[key]) then return false end
   end
   for _, material in ipairs(pin.materials) do

@@ -11,7 +11,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
-  you keep is not bought while you hold no more than that. The gold box applies on Enter, on leaving it or on Done.
+  you keep is not bought while you hold no more than that. The gold box applies on Enter, on leaving it, on Done
+  or 2 seconds after typing.
 - **Ready now** in the panel: profession cooldowns and the Salt Shaker across your characters on this realm and
   faction, with a chat line at login. Each character shows up after it has logged in once and, for recipes, opened
   its profession window.
@@ -41,6 +42,10 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
   vendor price at most 1%.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
+- Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted,
+  and deposits already lost count as cost.
+- It says to lower a price only when others are at least 5% cheaper, once a day and twice for the same goods.
+- The full scan cannot tell your other characters' auctions apart; selecting the item in Sell can.
 - A quoted price more than 5% above the plan is refused.
 - Goods that vanish without a sale, craft or post it saw still count as unsold for three days.
 - It knows what you paid from your purchases, sales mail and auctions. It loses track of goods you mail to another
@@ -62,8 +67,9 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 
 Only your own last two weeks count, and they only ever make the advice more careful.
 
-- When auctions expire or are cancelled, Coinwise counts on the share of units that did sell. The first time, that
-  share is taken to be at least half.
+- When auctions expire, Coinwise counts on the share of units that did sell. The first time, that share is taken to be
+  at least half. Auctions you cancel do not count.
+- This lists fewer units. It never makes a vendor sale look better than an auction.
 - When something sells for more than 10% under the planned price, that lower price is expected from then on, until a
   sale reaches the plan again.
 

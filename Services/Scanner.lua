@@ -220,7 +220,7 @@ end
 
 local function searched(itemID)
   if not wanted[itemID] then return end
-  local tiers, qty, mine = {}, 0, 0
+  local tiers, qty, mine, rival, alts = {}, 0, 0, nil, false
   for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) do
     local row = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     local others = row and row.quantity - row.numOwnerItems or 0
@@ -228,6 +228,12 @@ local function searched(itemID)
     if others > 0 then
       addTier(tiers, row.unitPrice, others)
       qty = qty + others
+      -- Auctions of your other characters are no rivals when you sell.
+      if row.containsAccountItem and row.numOwnerItems == 0 then
+        alts = true
+      else
+        rival = math.min(rival or row.unitPrice, row.unitPrice)
+      end
     end
   end
   local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest
@@ -246,8 +252,10 @@ local function searched(itemID)
     qty = math.max(qty, before.qty)
     mine = math.max(mine, before.mine or 0)
   end
+  local seller
+  if alts then seller = rival or false end
   latest[itemID] = { t = time(), checked = full and time() or nil, qty = qty, tiers = tiers,
-    mine = mine > 0 and mine or nil }
+    mine = mine > 0 and mine or nil, rival = seller }
   ns.Pricing.watch(ns.DB.market(ns.App.db, ns.App.marketKey()), itemID, ns.App.day(), tiers)
   ns.Events.fire("LIVE_PRICE", itemID)
   if current and full then nextCheck() end

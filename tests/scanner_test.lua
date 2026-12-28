@@ -192,3 +192,21 @@ test("a live price keeps your own units as mine", function()
   m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 10)
   eq(market(ns).latest[10].mine, 4)
 end)
+
+test("auctions of your other characters stay buyable but are no rivals", function()
+  local ns, m = ready()
+  m.itemInfo[10] = { name = "Herb" }
+  local function look(rows)
+    ns.Scanner.live(10)
+    m.search = rows
+    m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 10)
+    m.advance(5)
+    return market(ns).latest[10]
+  end
+  local alt = { unitPrice = 40, quantity = 10, numOwnerItems = 0, containsAccountItem = true }
+  local mine = { unitPrice = 45, quantity = 10, numOwnerItems = 4, containsAccountItem = true }
+  local latest = look({ alt, mine, { unitPrice = 50, quantity = 3, numOwnerItems = 0 } })
+  eq({ latest.tiers, latest.qty, latest.rival }, { { { 40, 10 }, { 45, 6 }, { 50, 3 } }, 19, 45 })
+  eq(look({ alt }).rival, false)
+  eq(look({ { unitPrice = 50, quantity = 3, numOwnerItems = 0 } }).rival, nil)
+end)

@@ -1934,7 +1934,7 @@ end)
 -- Goods in every state, with a sale and a returned auction behind them.
 local function trade(ns, m)
   fill(ns, m)
-  C_AuctionHouse.CalculateCommodityDeposit = function(_, _, qty) return 700000 * qty end
+  C_AuctionHouse.CalculateCommodityDeposit = function(id, _, qty) return (id == 5 and 60 or 700000) * qty end
   local function mail(entry)
     m.inbox = { entry }
     m.fire("MAIL_INBOX_UPDATE")
@@ -2003,7 +2003,7 @@ test("Profit shows the plan against what happened, what was learned and what is 
   m.wait()
   layout(auction(), "Profit")
   for _, text in ipairs({ "Counting since ", "Coinwise expected", "You really made", "Difference", "5 sold, 10 came back in two tries",
-    "What Coinwise learned", "Cheap Thing: 10 came back unsold", "is still tied up in unsold goods." }) do
+    "What Coinwise learned", "Cheap Thing: 5 came back unsold", "is still tied up in unsold goods." }) do
     has(auction(), text)
   end
   eq(allText(auction()):lower():find("per hour", 1, true), nil, "trading is not timed")
@@ -2187,7 +2187,6 @@ test("Sell says an old price may be out of date before it says to list, until th
   open(ns, m)
   click(auction(), "Sell")
   m.wait()
-  local WARNING = "This price may be out of date. Scan again before you list."
   local listing = 0
   for _, row in ipairs(rows(auction())) do
     row.scripts.OnClick(row)
@@ -2196,16 +2195,54 @@ test("Sell says an old price may be out of date before it says to list, until th
     if row.item.verdict == "list" or row.item.verdict == "lower" then
       listing = listing + 1
       local text = allText(auction())
-      local warned = assert(text:find(WARNING, 1, true), text)
-      assert(warned < text:find(plain(ns.Theme.coins(row.item.headline)), warned, true), "the warning comes first")
+      for _, wanted in ipairs({ "Scan before you list", "This price may be out of date.", "Price when last scanned" }) do
+        has(auction(), wanted)
+      end
+      for _, advice in ipairs({ row.item.headline, row.item.reason, row.item.how }) do
+        eq(text:find(plain(ns.Theme.coins(advice)), 1, true), nil, "no advice at an old price")
+      end
+      eq(text:find("You get back", 1, true), nil)
       assert(text:find("Old price", 1, true))
+      eq(row.verdict.text, "Scan first")
       market.latest[row.item.itemID].t = time()
       ns.Events.fire("LIVE_PRICE", row.item.itemID)
       m.wait()
-      eq(allText(auction()):find(WARNING, 1, true), nil)
+      text = allText(auction())
+      eq({ text:find("Scan before you list", 1, true), text:find("Price when last scanned", 1, true) }, {})
+      has(auction(), plain(ns.Theme.coins(row.item.headline)))
+      has(auction(), "Show in auction house")
+      eq(row.verdict.text, row.item.verdict == "list" and "List it" or "Lower price")
     end
   end
   assert(listing >= 2, "both kinds of listing were shown")
+end)
+
+test("the main button in Sell scans when the price is old", function()
+  local ns, m = boot()
+  trade(ns, m)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 7200
+  for _, latest in pairs(market.latest) do latest.t = m.now - 7200 end
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  for _, row in ipairs(rows(auction())) do
+    if row.item.verdict == "list" then row.scripts.OnClick(row) end
+  end
+  m.wait()
+  -- Selecting a row asks for its price, and the auction house answers one question a second.
+  click(auction(), "Scan now")
+  m.wait()
+  has(auction(), "The auction house is busy.")
+  m.wait(2)
+  click(auction(), "Scan now")
+  m.wait()
+  eq(ns.Theme.scan.running, true)
+  has(auction(), "Scanning...")
+  eq(button(auction(), "Scanning...").enabled, false)
+  layout(auction(), "Sell while scanning")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  ns.Theme.scan.running = false
 end)
 
 test("Sell asks for one sale when the proof of a vendor price has run out", function()
@@ -2545,6 +2582,27 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   m.bags[4], m.bags[5], m.bags[3] = 0, 0, crafts
   m.fire("BAG_UPDATE_DELAYED")
   tallest(m, "pinned, sell")
+  -- The same price as the Sell tab: others' auctions, not your own characters', and none from an old one.
+  local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest[3]
+  local seen, low = latest.t, ns.Seller.lowest(ns.App.pricing(), 3)
+  latest.rival = low + 10000
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "List them for " .. ns.Format.money(low + 10000) .. " each")
+  has(panel(), "for 48 hours")
+  local listed
+  for _, item in ipairs(ns.App.goods()) do
+    if item.itemID == 3 then listed = item end
+  end
+  eq(listed, nil)
+  latest.t = m.now - 7200
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Scan before you list.")
+  eq(allText(panel()):find("List them for", 1, true), nil)
+  latest.t, latest.rival = seen, nil
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
   click(panel(), "Show in auction house")
   m.wait()
   local box
@@ -2608,6 +2666,28 @@ test("Price timing does not say to sell what is kept", function()
   ns.Events.fire("DATA_CHANGED")
   m.wait()
   has(auction(), "Sell yours")
+end)
+
+test("typed gold applies after two seconds, never from an empty box, and cancels an open quote", function()
+  local ns, m = boot()
+  ns.App.char().keep = { gold = 500, items = {} }
+  vendorDeal(ns, m, 1500)
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  ns.KeepView.toggle()
+  m.wait()
+  local gold = boxes()[1]
+  typeIn(m, gold, "")
+  m.wait(3)
+  eq({ ns.App.char().keep.gold, m.count("CancelCommoditiesPurchase") }, { 500, 0 })
+  typeIn(m, gold, "1")
+  m.wait(1)
+  typeIn(m, gold, "12")
+  m.wait(1.5)
+  eq(ns.App.char().keep.gold, 500)
+  m.wait(1)
+  eq({ ns.App.char().keep.gold, m.count("CancelCommoditiesPurchase") }, { 120000, 1 })
 end)
 
 test("a vendor price that is not confirmed stays on screen when the panel folds", function()
