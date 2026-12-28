@@ -201,19 +201,22 @@ local function chain(a, recipe)
   while crafts < limit do
     local basket, parts = chainBasket(a, recipe, crafts + 1)
     if not basket then break end
-    local nextWorth = a.P:net(recipe.itemID, unit, (crafts + 1) * yield)
+    local units = (crafts + 1) * yield
+    local nextWorth = a.P:net(recipe.itemID, unit, units, false, a.P:stepDeposit(recipe.itemID, units))
     local added = basket.cost - cost
     if not ns.Deals.pays(nextWorth - worth - added, added) then break end
     local cash = basket.cost - basket.ownedCost
     if cash > a.P:cash() then
       short = ns.Deals.NO_GOLD
-    elseif not a.P:fits(recipe.itemID, (crafts + 1) * yield, cash, basket.paidCost, true) then
+    elseif not a.P:fits(recipe.itemID, units, cash, basket.paidCost, true) then
       short = ns.Deals.blocked(a.P, cash)
     end
     if short then break end
     crafts, cost, worth, made = crafts + 1, basket.cost, nextWorth, parts
   end
   if not made or #made == 0 then return end
+  worth = a.P:net(recipe.itemID, unit, crafts * yield)
+  if not ns.Deals.pays(worth - cost, cost) then return end
 
   local names = {}
   for i, itemID in ipairs(made) do names[i] = a.P:name(itemID) end

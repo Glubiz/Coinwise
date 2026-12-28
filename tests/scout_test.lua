@@ -87,6 +87,21 @@ test("chain only when making the reagent beats buying it", function()
   eq({ f.itemID, f.title }, { 1, "Make Thing 2 yourself for Thing 1" })
 end)
 
+test("a chain of cheap crafts pays the least deposit once", function()
+  local function cheap(listed)
+    local w = h.world()
+    w.put(1, { tiers = { { 30, listed } }, days = 6 })
+    w.put(2, { tiers = { { 20, 20000 } } })
+    w.put(3, { tiers = { { 4, 20000 } } })
+    recipe(w, 10, 1, { { 2, 1 } })
+    recipe(w, 11, 2, { { 3, 2 } })
+    return ofKind(find(w), "chain")[1], w
+  end
+  local f, w = cheap(5000)
+  eq(f and { f.unit, f.gain }, { "for 200", w.P:net(1, 30, 200) - 200 * 8 })
+  eq(cheap(20), nil, "too few sell to earn it back")
+end)
+
 test("chain never goes in a circle", function()
   local w = chainWorld(100)
   w.recipes[11].reagents = { { 1, 1 } }

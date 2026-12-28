@@ -259,7 +259,7 @@ end)
 test("your goods are listed with advice, without bound copies", function()
   local ns, m = boot(nil, 10)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
-  market.latest[1] = { t = m.now, qty = 100, tiers = { { 100, 100 } } }
+  market.latest[1] = { t = m.now, checked = m.now, qty = 100, tiers = { { 100, 100 } } }
   m.slots = { { itemID = 1, stackCount = 3, isBound = true }, { itemID = 1, stackCount = 2 } }
   m.bags[1] = 5
   eq(ns.App.goods()[1].qty, 2)
@@ -415,7 +415,7 @@ local function month(follow, qty, cut, every, unit, deposit, rate)
     bags(m, { [1] = spare })
   end
   for day = 1, 30 do
-    market.latest[1] = { t = time(), qty = 50, tiers = { { low, 50 } } }
+    market.latest[1] = { t = time(), checked = time(), qty = 50, tiers = { { low, 50 } } }
     ns.History.record(market.history, 1, ns.App.day(), low, 50)
     local wanted = rate
     for i = #up, 1, -1 do
@@ -469,4 +469,62 @@ test("a month of following the Sell tab costs at most two deposits more than wai
     end
   end
   eq(relisted, true)
+end)
+
+test("units bought on top lost nothing yet", function()
+  local ns, m = boot(nil, 10)
+  local log = ns.App.char().profit
+  buy(ns, m, 1, 5, 500)
+  bags(m, { [1] = 5 })
+  for i, kind in ipairs({ "expired", "expired", "canceled" }) do
+    post(m, 1, 5, 200, 10)
+    bags(m, { [1] = 0 })
+    m.advance(DAY)
+    local mail = back("Herb", 1, 5, kind)
+    mail.daysLeft = 29.9 - i / 1000
+    inbox(m, { mail })
+    bags(m, { [1] = 5 })
+  end
+  local lost = ns.Ledger.lost(log, 1)
+  eq({ lost.each, lost.lowered }, { 30, 1 })
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 15 })
+  eq({ lost.each, lost.lowered }, { 10, 0 })
+end)
+
+test("goods bought back cost what they did, not the average of all earlier sales", function()
+  local ns, m = boot()
+  buy(ns, m, 1, 100, 10000)
+  bags(m, { [1] = 100 })
+  post(m, 1, 100, 9000, 0)
+  bags(m, { [1] = 0 })
+  inbox(m, { soldMail("Herb", 100, 9000) })
+  buy(ns, m, 1, 20, 160000)
+  bags(m, { [1] = 20 })
+  eq(tied(ns), 160000)
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 1, price = 10000, qty = 20 } }
+  m.fire("MERCHANT_UPDATE")
+  bags(m, { [1] = 0 })
+  eq(tied(ns), 0)
+  BuybackItem(1)
+  bags(m, { [1] = 20 })
+  eq(tied(ns), 160000)
+end)
+
+test("goods that cost nothing still cost nothing after a buyback", function()
+  local ns, m = boot()
+  buy(ns, m, 1, 5, 500)
+  bags(m, { [1] = 5 })
+  post(m, 1, 5, 200, 0)
+  bags(m, { [1] = 0 })
+  inbox(m, { soldMail("Herb", 5, 200) })
+  bags(m, { [1] = 5 })
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 1, price = 50, qty = 5 } }
+  m.fire("MERCHANT_UPDATE")
+  bags(m, { [1] = 0 })
+  BuybackItem(1)
+  bags(m, { [1] = 5 })
+  eq({ tied(ns), ns.Ledger.realTotal(ns.App.char().profit) }, { 0, 495 })
 end)

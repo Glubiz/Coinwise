@@ -150,6 +150,12 @@ local function advise(P, item, args)
     local lost = deposit or P:deposit(itemID, item.listed) / item.listed
     local why = whyLeave(P, item, low, lost, args.now)
     if why then return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) .. ". " .. why) end
+    -- A scan does not tell whose auctions these are.
+    local latest = P.market.latest[itemID]
+    if not latest.checked and not latest.part then
+      return verdict(item, "wait", "Check the price first", "Others ask " .. money(low) ..
+        ", but that may be your own other character. Click this item in the list to look it up.")
+    end
     figures(item, item.listed, low, P.cut, lost * item.listed)
     item.price, item.lostDeposit = low, true
     return verdict(item, "lower", "List " .. item.listed .. " again at " .. money(low) .. " each", "You ask " .. money(ask) ..

@@ -8,6 +8,8 @@ local function goods(spec, held, opts)
   spec.commodity = spec.commodity == nil or spec.commodity
   w.put(1, spec)
   opts = opts or {}
+  -- Looked up by itself, unless only a scan saw it.
+  w.market.latest[1].checked = not opts.scanned and h.NOW or nil
   local holdings = { test = { [1] = held.record } }
   local log = w.ns.Ledger.new(holdings, h.NOW)
   for _, post in ipairs(opts.posts or {}) do
@@ -260,6 +262,15 @@ test("deposits already lost count in the break-even", function()
   end
   assert(least(500) * 0.95 >= 1500, "500 lost on each")
   eq(math.floor((least(500) - least(0)) * 0.95 + 0.5), 500)
+end)
+
+test("lowering waits until the item itself was looked up, as a scan does not tell your other characters apart", function()
+  local yes, item = lowered(900, 1000, 20, { scanned = true })
+  eq({ yes, item.headline }, { false, "Check the price first" })
+  assert(item.reason:find("Click this item in the list to look it up.", 1, true), item.reason)
+  -- The first part of a long list shows the cheapest, with their owners.
+  yes = lowered(900, 1000, 20, { scanned = true, setup = function(w) w.market.latest[1].part = true end })
+  eq(yes, true)
 end)
 
 test("goods without a cost are not listed for less than their deposit", function()

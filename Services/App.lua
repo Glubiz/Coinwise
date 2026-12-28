@@ -267,7 +267,7 @@ end
 
 local function record(itemID, qty, total)
   trim()
-  if held(itemID) == 0 then ns.Ledger.forgetLost(App.char().profit, itemID) end
+  ns.Ledger.restock(App.char().profit, itemID, held(itemID), qty)
   ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
@@ -375,8 +375,8 @@ ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
 end)
 
 ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
-  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty, time())
-  ns.Ledger.boughtBack(App.char().profit, itemID, qty, cost)
+  local units, cost = ns.Ledger.boughtBack(App.char().profit, itemID, qty)
+  ns.Holdings.boughtBack(App.char().holdings, itemID, qty, units, cost, time())
   forget()
 end)
 

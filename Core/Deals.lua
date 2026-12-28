@@ -249,14 +249,16 @@ function Deals.craft(P, recipe, opts)
     if open < demand then why = why .. " What you already have or listed counts against it." end
   end
 
-  local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
-    return P:net(itemID, unit, n * yield)
+  -- The least deposit is paid once, so the batch has to earn it and not the first craft.
+  local crafts, basket, _, limitWhy = batch(P, recipe, limit, why, function(n)
+    return P:net(itemID, unit, n * yield, false, P:stepDeposit(itemID, n * yield))
   end, function(n, cash, sunk)
     return P:fits(itemID, n * yield, cash, sunk, true)
   end)
   if crafts == 0 then return nil end
 
-  local sum = auctionSale(P, itemID, unit, crafts * yield)
+  local sum, worth = auctionSale(P, itemID, unit, crafts * yield)
+  if not Deals.pays(worth - basket.cost, basket.cost) then return nil end
   return craftPlay(P, recipe, "craft", crafts, basket, {
     gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy, cut = P.cut,
     reason = "Sells for about " .. money(unit) .. " each on the auction house.",

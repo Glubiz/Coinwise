@@ -34,10 +34,11 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
   vendor price at most 1%.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
-- Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted,
-  and deposits already lost count as cost.
+- Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted.
 - It says to lower a price only when others are at least 5% cheaper, once a day and twice for the same goods.
-- The full scan cannot tell your other characters' auctions apart; selecting the item in Sell can.
+- Lost deposits raise the price needed to list for up to 60 days; two softer rules did worse in some simulated markets.
+- The full scan cannot tell your other characters' auctions apart, so a lower price is advised only once you have
+  selected the item in Sell.
 - A quoted price more than 5% above the plan is refused.
 - Goods that vanish without a sale, craft or post it saw still count as unsold for three days.
 - It knows what you paid from your purchases, sales mail and auctions. It loses track of goods you mail to another

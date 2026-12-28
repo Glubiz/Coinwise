@@ -132,35 +132,36 @@ function Ledger.sale(log, day, itemID, qty, paid, cost, got, unit)
 end
 
 function Ledger.vendored(log, day, itemID, qty, paid, cost, got)
-  if paid == 0 then return end
   local plan = planOf(log, itemID)
-  local values = sold(log, day, itemID, paid, cost, got)
+  local values = paid > 0 and sold(log, day, itemID, paid, cost, got) or { qty = 0, cost = 0 }
   table.insert(log.vendor, { itemID = itemID, day = day, n = qty, values = values,
     plan = plan and { recipeID = plan.recipeID, unit = plan.unit, t = plan.t } })
   if #log.vendor > BUYBACK then table.remove(log.vendor, 1) end
 end
 
--- Bought back from a vendor: the sale did not happen. `cost` is what went back onto the goods.
-function Ledger.boughtBack(log, itemID, qty, cost)
+-- Bought back from a vendor: the sale did not happen. Answers how many units had been paid for and what they cost.
+function Ledger.boughtBack(log, itemID, qty)
   for i = #log.vendor, 1, -1 do
     local sale = log.vendor[i]
     if sale.itemID == itemID and sale.n >= qty then
-      local share, undo = qty / sale.n, {}
+      local units = math.min(qty, sale.values.qty)
+      sale.n = sale.n - qty
+      if sale.n <= 0 then table.remove(log.vendor, i) end
+      if units == 0 then return 0, 0 end
+      local share, undo = units / sale.values.qty, {}
       for field, value in pairs(sale.values) do
         undo[field], sale.values[field] = -value * share, value * (1 - share)
       end
-      undo.cost = -cost
       if undo.planned < 0 and sale.plan then
         table.insert(log.plans, 1, { itemID = itemID, recipeID = sale.plan.recipeID, units = -undo.planned,
           left = -undo.planned, each = undo.expected / undo.planned, unit = sale.plan.unit, t = sale.plan.t, parts = {} })
       end
       -- Its day may be gone by now; the total still counts it.
       book(log, sale.day, itemID, undo)
-      sale.n = sale.n - qty
-      if sale.n <= 0 then table.remove(log.vendor, i) end
-      return
+      return units, -undo.cost
     end
   end
+  return 0, 0
 end
 
 local NOTHING = { each = 0, lowered = 0, again = 0 }
@@ -186,6 +187,14 @@ end
 -- None are held any more, so the next ones start afresh.
 function Ledger.forgetLost(log, itemID)
   if log.lost then log.lost[itemID] = nil end
+end
+
+-- `qty` were bought on top of `held`: new units lost nothing yet.
+function Ledger.restock(log, itemID, held, qty)
+  local lost = log.lost and log.lost[itemID]
+  if not lost then return end
+  lost.each, lost.lowered = lost.each * held / (held + qty), 0
+  if held == 0 then log.lost[itemID] = nil end
 end
 
 -- Auctions that expired or were cancelled: their deposit is gone. Answers how much was, and for how many units that
