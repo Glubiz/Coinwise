@@ -33,11 +33,11 @@ local function checkSales()
   for key, entry in pairs(now) do
     local new = entry.count - (sold[key] and sold[key].count or 0)
     if new > 0 then
-      ns.Events.fire("VENDOR_SOLD", entry.itemID, new * entry.qty, new * entry.price)
       learn(entry.itemID, entry.unit)
       -- A real sale, dated, with the client's price at the time.
       local item = ns.Items.get(entry.itemID)
       ns.App.db.vendorSold[entry.itemID] = { t = time(), claim = item and item.vendor }
+      ns.Events.fire("VENDOR_SOLD", entry.itemID, new * entry.qty, new * entry.price)
       changed = true
       attempts[entry.itemID] = nil
     end
@@ -48,8 +48,8 @@ end
 
 hooksecurefunc("BuybackItem", function(index)
   local itemID = C_MerchantFrame.GetBuybackItemID(index)
-  local _, _, _, quantity = GetBuybackItemInfo(index)
-  if itemID and quantity then ns.Events.fire("VENDOR_RETURNED", itemID, quantity) end
+  local _, _, price, quantity = GetBuybackItemInfo(index)
+  if itemID and quantity then ns.Events.fire("VENDOR_RETURNED", itemID, quantity, price) end
 end)
 
 -- The client marks bag items no vendor will take.

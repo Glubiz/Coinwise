@@ -10,6 +10,8 @@ local SOON = 2
 -- The bags fill in only a moment after a login or reload.
 local LOADING_SECONDS = 5
 local EQUIPPED = 19
+-- The vendor sales the client lets you undo.
+local BUYBACK = 12
 -- Several items at once come first, as the single form also fits them.
 local LOOTED = { "LOOT_ITEM_SELF_MULTIPLE", "LOOT_ITEM_SELF", "LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE",
   "LOOT_ITEM_BONUS_ROLL_SELF" }
@@ -19,7 +21,7 @@ local inside, money = false, nil
 local held, recent, heard = nil, nil, {}
 local ignoreUntil = 0
 local repairCost, fellAt, spent, spentAt = nil, nil, 0, 0
-local removed
+local removed, freezeAll
 
 local function secret(value)
   return ns.Events.secret(value)
@@ -38,6 +40,7 @@ end
 
 local function finish(run)
   local runs = store().runs
+  Runs.freeze(ns.App.pricing(), run)
   if Runs.close(run, time()) then return end
   for i, other in ipairs(runs) do
     if other == run then return table.remove(runs, i) end
@@ -263,6 +266,7 @@ end
 local function received(run, itemID, qty, link, name)
   local item = ns.Items.get(itemID)
   Runs.loot(run, itemID, qty, C_Item.GetItemQualityByID(link or itemID))
+  Runs.freeze(ns.App.pricing(), run, itemID)
   if name and not (item and (item.name == name or item.stack ~= 1)) then
     run.names = run.names or {}
     run.names[name] = itemID
@@ -397,6 +401,7 @@ ns.Events.on("PLAYER_ENTERING_WORLD", function(isLogin, isReload)
   if isLogin or isReload then
     ignoreUntil, money = GetTime() + LOADING_SECONDS, readMoney()
     if isLogin then store().stay = nil end
+    freezeAll()
   end
   follow()
 end)
@@ -408,10 +413,58 @@ ns.Events.on("PLAYER_LOGOUT", function()
   if run then run.leftAt = run.leftAt or time() end
 end)
 
--- What an auction house sale really paid replaces the value of what the runs dropped.
-ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds)
+local function allRuns()
   local lists = {}
   for i, char in ipairs(characters(true)) do lists[i] = char.runs end
-  Runs.sale(lists, ns.App.pricing(), itemID, qty, proceeds)
+  return lists
+end
+
+-- Runs saved while a vendor price was proven keep it.
+freezeAll = function(itemID)
+  local P = ns.App.pricing()
+  for _, runs in ipairs(allRuns()) do
+    for _, run in ipairs(runs) do Runs.freeze(P, run, itemID) end
+  end
+end
+
+-- qty units went for `proceeds`, and `bought` of them were bought, so no run dropped those.
+local function credit(itemID, qty, bought, proceeds)
+  local all, rest = store(), qty - bought
+  if rest <= 0 then return {} end
+  return Runs.sale(allRuns(), itemID, rest, proceeds * rest / qty, function()
+    all.keys = (all.keys or 0) + 1
+    return UnitName("player") .. ":" .. all.keys
+  end)
+end
+
+function Tracker.auctioned(itemID, qty, bought, proceeds)
+  if ns.App.pricing():bound(itemID) then return end
+  credit(itemID, qty, bought, proceeds)
   changed()
-end)
+end
+
+-- The last vendor sales are kept, as they can be bought back.
+function Tracker.vendored(itemID, qty, bought, proceeds)
+  local all = store()
+  all.vendor = all.vendor or {}
+  table.insert(all.vendor, { id = itemID, n = qty, unit = proceeds / qty, credits = credit(itemID, qty, bought, proceeds) })
+  if #all.vendor > BUYBACK then table.remove(all.vendor, 1) end
+  freezeAll(itemID)
+  changed()
+end
+
+function Tracker.boughtBack(itemID, qty, price)
+  local sales = store().vendor or {}
+  for i = #sales, 1, -1 do
+    local sale = sales[i]
+    if sale.id == itemID and sale.n >= qty and math.abs(sale.unit - price / qty) < 0.001 then
+      -- Units no run dropped are taken to come back first.
+      local credited = 0
+      for _, part in ipairs(sale.credits) do credited = credited + part.n end
+      Runs.unsell(allRuns(), itemID, sale.credits, math.max(0, credited - (sale.n - qty)), sale.unit)
+      sale.n = sale.n - qty
+      if sale.n == 0 then table.remove(sales, i) end
+      return changed()
+    end
+  end
+end

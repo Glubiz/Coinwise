@@ -106,31 +106,68 @@ local function isBoE(P, itemID)
   return item ~= nil and item.bind == ON_EQUIP and not P:commodity(itemID)
 end
 
--- Puts what an auction really paid in the runs that dropped the item, the oldest first.
-function Runs.sale(lists, P, itemID, count, proceeds)
-  if not isBoE(P, itemID) then return end
-  local left = count
+-- Fixes what a sale really paid on the runs that dropped the item, the oldest first; units no run dropped are left
+-- out. newKey() names a run, so that a credit still finds it after a reload. Answers the credits.
+function Runs.sale(lists, itemID, count, proceeds, newKey)
+  local credits, left = {}, count
   for _, list in ipairs(lists) do
     for _, run in ipairs(list) do
       local entry = run.items[itemID]
       local used = entry and math.min(left, entry.n - (entry.sold or 0)) or 0
       if used > 0 then
+        run.key = run.key or newKey()
+        credits[#credits + 1] = { key = run.key, n = used }
         entry.sold, entry.got = (entry.sold or 0) + used, (entry.got or 0) + proceeds * used / count
         left = left - used
       end
-      if left == 0 then return end
+      if left == 0 then return credits end
     end
   end
+  return credits
+end
+
+-- Takes back `count` units of a sale, each at `unit` copper, the last credited first.
+function Runs.unsell(lists, itemID, credits, count, unit)
+  for i = #credits, 1, -1 do
+    local credit = credits[i]
+    local used = math.min(count, credit.n)
+    credit.n, count = credit.n - used, count - used
+    for _, list in ipairs(lists) do
+      for _, run in ipairs(list) do
+        local entry = run.key == credit.key and run.items[itemID]
+        if entry then entry.sold, entry.got = entry.sold - used, entry.got - used * unit end
+      end
+    end
+    if credit.n == 0 then table.remove(credits, i) end
+    if count == 0 then return end
+  end
+end
+
+-- Keeps the vendor prices proven now with the run, as a proof lasts only a week. Without an item, all of them.
+function Runs.freeze(P, run, itemID)
+  for id, entry in pairs(run.items) do
+    if (not itemID or id == itemID) and P:vendorProven(id) then entry.vendor = P:vendorFloor(id) end
+  end
+end
+
+-- The same prices, but a vendor price kept with the run still counts, unless the game now shows a lower one.
+local function withFrozen(P, run)
+  return setmetatable({ vendorFloor = function(_, id)
+    local kept = run.items[id] and run.items[id].vendor
+    if not kept or P:vendorProven(id) then return P:vendorFloor(id) end
+    return math.min(kept, P:vendor(id) or kept)
+  end }, { __index = P })
 end
 
 -- What a run brought: value and units by row (2 greens, 3 blues, 4 epics, "other" for the rest), and what has no price.
 -- look(itemID) is the quality of an item whose link did not tell.
 function Runs.worth(P, run, look)
   local worth = { value = { other = 0, [2] = 0, [3] = 0, [4] = 0 }, count = { [2] = 0, [3] = 0, [4] = 0 },
-    boe = 0, boeValue = 0, unpriced = 0, listed = 0, total = run.coin - (run.repair or 0) }
+    boe = 0, boeValue = 0, unpriced = 0, listed = 0, sold = 0, total = run.coin - (run.repair or 0) }
+  local prices = withFrozen(P, run)
   for itemID, entry in pairs(run.items) do
     local quality = entry.q or look(itemID)
-    local left, each = entry.n - (entry.sold or 0), ns.Farms.value(P, itemID)
+    local left, each = entry.n - (entry.sold or 0), ns.Farms.value(prices, itemID)
     local value = (entry.got or 0) + left * each
     local row = "other"
     if quality and quality >= UNCOMMON and not P:commodity(itemID) then
@@ -138,7 +175,7 @@ function Runs.worth(P, run, look)
       worth.count[row] = worth.count[row] + entry.n
     end
     worth.value[row] = worth.value[row] + value
-    worth.total = worth.total + value
+    worth.total, worth.sold = worth.total + value, worth.sold + (entry.got or 0)
     if row ~= "other" and isBoE(P, itemID) then
       worth.boe, worth.boeValue = worth.boe + entry.n, worth.boeValue + value
       worth.epicBoE = worth.epicBoE or row == EPIC
@@ -173,7 +210,7 @@ end
 
 local function newGroup(key, name)
   return { key = key, name = name, runs = {}, finished = 0, other = 0, wall = 0, gained = 0, done = 0, gold = 0, coin = 0,
-    repair = 0, boe = 0, boeValue = 0, unpriced = 0, listed = 0, value = { other = 0, [2] = 0, [3] = 0, [4] = 0 },
+    repair = 0, boe = 0, boeValue = 0, unpriced = 0, listed = 0, sold = 0, value = { other = 0, [2] = 0, [3] = 0, [4] = 0 },
     count = { [2] = 0, [3] = 0, [4] = 0 } }
 end
 
@@ -181,7 +218,7 @@ local function add(group, run, worth)
   group.finished = group.finished + 1
   group.done, group.gold = group.done + run.doneAt - run.start, group.gold + worth.total
   group.coin, group.repair = group.coin + run.coin, group.repair + (run.repair or 0)
-  for _, field in ipairs({ "boe", "boeValue", "unpriced", "listed" }) do group[field] = group[field] + worth[field] end
+  for _, field in ipairs({ "boe", "boeValue", "unpriced", "listed", "sold" }) do group[field] = group[field] + worth[field] end
   for row, value in pairs(worth.value) do group.value[row] = group.value[row] + value end
   for row, count in pairs(worth.count) do group.count[row] = group.count[row] + count end
 end
@@ -192,7 +229,7 @@ local function average(group)
   if n >= MIN_FINISHED then group.gph = Runs.perHour(group.gained, group.wall, #group.runs) end
   if n == 0 then return end
   group.done = group.done / n
-  for _, field in ipairs({ "gold", "coin", "repair", "boeValue", "listed" }) do
+  for _, field in ipairs({ "gold", "coin", "repair", "boeValue", "listed", "sold" }) do
     group[field] = math.floor(group[field] / n + 0.5)
   end
   for _, field in ipairs({ "boe", "unpriced" }) do group[field] = group[field] / n end

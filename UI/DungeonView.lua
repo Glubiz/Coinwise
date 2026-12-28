@@ -162,8 +162,9 @@ end
 
 local function notes(item)
   local parts = {}
+  if item.sold > 0 then parts[1] = "Already sold: " .. gold(item.sold) .. " a run." end
   if item.boe > 0 then
-    parts[1] = "BoE items: " .. tenth(math.max(0.1, item.boe)) .. " a run" ..
+    parts[#parts + 1] = "BoE items: " .. tenth(math.max(0.1, item.boe)) .. " a run" ..
       (item.boeValue > 0 and ", " .. gold(item.boeValue) .. " of the gold." or ", none sold yet.")
   end
   if item.count[4] > 0 then parts[#parts + 1] = "Without epics: " .. gold(item.gold - item.value[4]) .. " a run." end

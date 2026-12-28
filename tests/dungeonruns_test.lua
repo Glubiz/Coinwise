@@ -578,3 +578,143 @@ test("the log keeps its own notes beside the tracker", function()
   local log = ns.App.db.dungeonLog.runs[1]
   eq({ #runs(ns), log.id, log.entries[#log.entries].e }, { 1, 36, "CHAT_MSG_LOOT" })
 end)
+
+local function vendor(m, id, qty, price)
+  m.fire("MERCHANT_SHOW")
+  m.buyback[#m.buyback + 1] = { id = id, qty = qty, price = price }
+  m.fire("MERCHANT_UPDATE")
+end
+
+local function buyBack(m, index)
+  BuybackItem(index)
+  table.remove(m.buyback, index)
+  m.fire("MERCHANT_UPDATE")
+  m.fire("MERCHANT_CLOSED")
+end
+
+-- A finished run that dropped `qty` of item 30.
+local function dropped(ns, m, qty)
+  mines(m)
+  get(m, 30, qty)
+  m.advance(1200)
+  ns.DungeonRuns.complete()
+  world(m)
+end
+
+test("what a vendor paid is fixed on the oldest run that dropped it and does not expire", function()
+  local ns, m = mock.boot()
+  item(m, 30, { stack = 1, quality = 2, bind = 1, vendor = 500 })
+  item(m, 31, { quality = 0, vendor = 7 })
+  dropped(ns, m)
+  dropped(ns, m)
+  mines(m)
+  get(m, 31, 4)
+  world(m)
+  vendor(m, 30, 1, 450)
+  vendor(m, 31, 4, 28)
+  eq({ runs(ns)[1].items[30].got, runs(ns)[2].items[30].got, last(ns).items[31].got }, { 450, nil, 28 })
+  m.advance(9 * 86400)
+  local d = dungeon(ns)
+  -- The other one keeps the value that was proven for it, though the proof is over.
+  eq({ d.value[2], d.sold, d.gold, d.unpriced }, { 450, 225, 450, 0 })
+end)
+
+test("units a run did not drop are not credited, and each unit only once", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  vendor(m, 30, 10, 100)
+  local entry = runs(ns)[1].items[30]
+  eq({ entry.sold, entry.got }, { 3, 30 })
+  ns.Events.fire("AUCTION_SOLD", 30, 3, 9000, 9500)
+  vendor(m, 30, 5, 50)
+  eq({ entry.sold, entry.got }, { 3, 30 })
+end)
+
+test("units that were bought are not taken for a run's", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  m.bags[30] = 8
+  ns.Holdings.add(ns.App.char().holdings[ns.App.marketKey()] or (function()
+    ns.App.char().holdings[ns.App.marketKey()] = {}
+    return ns.App.char().holdings[ns.App.marketKey()]
+  end)(), 30, 5, 500, m.now)
+  vendor(m, 30, 6, 60)
+  eq({ runs(ns)[1].items[30].sold, runs(ns)[1].items[30].got }, { 1, 10 })
+end)
+
+test("buying back takes the payment off again, after a reload too", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  dropped(ns, m, 3)
+  vendor(m, 30, 4, 40)
+  vendor(m, 30, 4, 36)
+  local a, b = runs(ns)[1].items[30], runs(ns)[2].items[30]
+  eq({ a.sold, a.got, b.sold, b.got }, { 3, 30, 3, 28 })
+  local ns2, m2 = mock.boot({ saved = ns.App.db })
+  m2.itemInfo, m2.buyback = m.itemInfo, m.buyback
+  m2.fire("MERCHANT_SHOW")
+  buyBack(m2, 1)
+  a, b = runs(ns2)[1].items[30], runs(ns2)[2].items[30]
+  eq({ a.sold, a.got, b.sold, b.got }, { 0, 0, 2, 18 })
+  vendor(m2, 30, 4, 40)
+  eq({ a.sold, b.sold }, { 3, 3 })
+end)
+
+test("buying back what no run dropped leaves the runs alone", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 30, qty = 5, price = 50 }, { id = 30, qty = 5, price = 50 } }
+  m.fire("MERCHANT_UPDATE")
+  buyBack(m, 1)
+  eq(runs(ns)[1].items[30].sold, 3)
+  m.fire("MERCHANT_SHOW")
+  buyBack(m, 1)
+  eq(runs(ns)[1].items[30].sold, 0)
+end)
+
+test("materials keep their auction value until sold, then count what the mail paid", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = { t = m.now, qty = 100, tiers = { { 1000, 100 } } }
+  dropped(ns, m, 4)
+  local before = dungeon(ns).gold
+  local each = ns.Farms.value(ns.App.pricing(), 30)
+  eq(before, 4 * each)
+  ns.Events.fire("AUCTION_SOLD", 30, 2, 1700, 1800)
+  eq({ dungeon(ns).gold, dungeon(ns).sold }, { 1700 + 2 * each, 1700 })
+end)
+
+test("a proven value is frozen: neither its age nor a reload shrinks an old run, a lower price does", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 40 })
+  ns.App.db.vendorSeen[30], ns.App.db.vendorSold[30] = 40, { t = m.now, claim = 40 }
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = { t = m.now, qty = 100, tiers = { { 1000, 100 } } }
+  dropped(ns, m, 5)
+  local gold = dungeon(ns).gold
+  m.advance(8 * 86400)
+  eq(ns.App.pricing():vendorProven(30), false)
+  eq({ dungeon(ns).gold, gold > 0 }, { gold, true })
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = nil
+  eq(dungeon(ns).gold, 200)
+  ns.App.db.items[30].vendor = 30
+  eq(dungeon(ns).gold, 150)
+  ns.App.db.vendorSeen[30] = 0
+  eq(dungeon(ns).gold, 0)
+end)
+
+test("runs saved before values were frozen get theirs at login", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 40 })
+  dropped(ns, m, 5)
+  ns.App.db.vendorSeen[30], ns.App.db.vendorSold[30] = 40, { t = m.now, claim = 40 }
+  local ns2, m2 = mock.boot({ saved = ns.App.db })
+  m2.itemInfo, m2.now = m.itemInfo, m.now
+  m2.fire("PLAYER_ENTERING_WORLD", true, false)
+  m2.advance(8 * 86400)
+  eq(dungeon(ns2).gold, 200)
+end)

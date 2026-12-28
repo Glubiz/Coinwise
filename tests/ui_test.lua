@@ -2485,6 +2485,14 @@ test("the Dungeon runs window: figures, wings, change, remove and undo", functio
     has(dungeons(), text)
   end
   layout(dungeons(), "runs")
+  assert(not allText(dungeons()):find("Already sold", 1, true), "nothing sold yet")
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 901, qty = 1, price = 1234567 } }
+  m.fire("MERCHANT_UPDATE")
+  m.fire("MERCHANT_CLOSED")
+  m.wait()
+  has(dungeons(), "Already sold: 24g")
+  layout(dungeons(), "sold")
   assert(dungeons().h <= 700, "too high: " .. dungeons().h)
   local function firstRow()
     for _, r in ipairs(regions) do if r.entry and visible(r) then return r end end
