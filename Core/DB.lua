@@ -17,6 +17,7 @@ function DB.init(saved)
   local db = fill(saved or {}, {
     version = 1, markets = {}, items = {}, chars = {}, farms = {}, reminders = {}, settings = {},
     customFarms = {}, observed = {}, merchants = {}, vendorSeen = {}, vendorSold = {},
+    dungeonBosses = {},
   })
   fill(db.settings, { mode = "town", minutes = 60, minimapAngle = 225 })
   return db

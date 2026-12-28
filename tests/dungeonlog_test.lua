@@ -17,22 +17,14 @@ local function load(ns, m, unknown)
   _G.CreateFrame = create
 end
 
-local place
-
 local function boot(saved, unknown)
-  _G.LOOT_ITEM_SELF = "You receive loot: %s."
-  _G.INSTANCE_RESET_SUCCESS = "%s has been reset."
-  _G.GetInstanceInfo = function()
-    return place.name, place.kind, 1, "Normal", 5, 0, false, place.id, 5
-  end
-  _G.GetRepairAllCost = function() return 250, true end
   local ns, m = mock.boot({ saved = saved })
   load(ns, m, unknown)
   return ns, m
 end
 
 local function go(m, name, kind, id)
-  place = { name = name, kind = kind, id = id }
+  m.place = { name = name, kind = kind, id = id }
   m.fire("PLAYER_ENTERING_WORLD", false, false)
 end
 

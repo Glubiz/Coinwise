@@ -1,0 +1,241 @@
+local _, ns = ...
+
+-- Dungeon runs and what they brought. A run is saved as what was looted, so older runs are valued by today's rules.
+-- state is nil while it goes on, then "done", "early" or "unfinished"; leftAt is when the player last left.
+local Runs = {}
+ns.Runs = Runs
+
+Runs.LIMIT = 200
+-- The least one entry can take, from the most entries a dungeon allows in an hour.
+Runs.ENTRY_SECONDS = 3600 / 5
+local GAP_SECONDS, KILL_SECONDS, EMPTY_SECONDS = 600, 300, 120
+local DAYS, MIN_FINISHED = 30 * 86400, 3
+local ON_EQUIP, UNCOMMON, EPIC = 2, 2, 4
+
+function Runs.new(id, name, size, now)
+  return { id = id, name = name, size = size, start = now, last = now, coin = 0, items = {}, open = true, due = true }
+end
+
+-- Moves the run along when the clock was set back, so that no time is lost or added.
+function Runs.sync(run, now)
+  local back = run.last - now
+  run.last = now
+  if back <= 0 then return end
+  for _, field in ipairs({ "start", "leftAt", "doneAt" }) do run[field] = run[field] and run[field] - back end
+  if run.kill then run.kill.t = run.kill.t - back end
+end
+
+function Runs.loot(run, itemID, qty, quality)
+  local entry = run.items[itemID] or { n = 0 }
+  run.items[itemID] = entry
+  entry.n, entry.q = entry.n + qty, quality or entry.q
+end
+
+-- bosses[instanceID][encounterID] is the last boss of a dungeon or wing, learned from the player's own Complete.
+local function knows(bosses, run, encounterID)
+  return bosses[run.id] ~= nil and bosses[run.id][encounterID] ~= nil
+end
+
+local function learn(bosses, run)
+  if not run.id or not run.boss then return end
+  bosses[run.id] = bosses[run.id] or {}
+  bosses[run.id][run.boss.id] = run.boss.name or true
+end
+
+function Runs.complete(run, how, bosses, now)
+  run.state, run.how, run.doneAt = "done", how, run.leftAt or now
+  local kill = run.kill
+  if not kill or run.doneAt - kill.t > KILL_SECONDS then return end
+  run.boss = { id = kill.id, name = kill.name }
+  if how ~= "hand" or knows(bosses, run, kill.id) then return end
+  learn(bosses, run)
+  run.taught = true
+end
+
+function Runs.early(run, now)
+  run.state, run.doneAt = "early", run.leftAt or now
+end
+
+function Runs.kill(run, encounterID, name, bosses, now)
+  run.kill = { id = encounterID, name = name, t = now }
+  if not run.state and knows(bosses, run, encounterID) then Runs.complete(run, "boss", bosses, now) end
+end
+
+-- Finished becomes unfinished and the other way round. A boss that wrongly completed a run is forgotten.
+function Runs.change(run, bosses)
+  if run.state ~= "done" then
+    run.state, run.doneAt = "done", run.doneAt or run.leftAt or run.last
+    if run.forgot then learn(bosses, run) end
+    run.forgot = nil
+    return
+  end
+  if run.boss and (run.how == "boss" or run.taught) and knows(bosses, run, run.boss.id) then
+    bosses[run.id][run.boss.id] = nil
+    run.forgot = true
+  end
+  if run.open then
+    run.state, run.doneAt, run.boss, run.forgot, run.taught = nil, nil, nil, nil, nil
+  else
+    run.state = "unfinished"
+  end
+end
+
+-- Ends a run for good. False when it was too short and empty to keep.
+function Runs.close(run, now)
+  run.open, run.reset = nil, nil
+  run.leftAt = run.leftAt or now
+  if run.state then return true end
+  run.state = "unfinished"
+  return run.coin > 0 or next(run.items) ~= nil or run.leftAt - run.start >= EMPTY_SECONDS
+end
+
+-- A repair is shared by the runs since the last one; a run still going takes part in the next one too.
+function Runs.repair(list, paid)
+  local due = {}
+  for _, run in ipairs(list) do
+    if run.due then due[#due + 1] = run end
+  end
+  for _, run in ipairs(due) do
+    run.repair = (run.repair or 0) + paid / #due
+    run.due = run.open
+  end
+end
+
+local function isBoE(P, itemID)
+  local item = P.items[itemID]
+  return item ~= nil and item.bind == ON_EQUIP and not P:commodity(itemID)
+end
+
+-- Puts what an auction really paid in the runs that dropped the item, the oldest first.
+function Runs.sale(lists, P, itemID, count, proceeds)
+  if not isBoE(P, itemID) then return end
+  local left = count
+  for _, list in ipairs(lists) do
+    for _, run in ipairs(list) do
+      local entry = run.items[itemID]
+      local used = entry and math.min(left, entry.n - (entry.sold or 0)) or 0
+      if used > 0 then
+        entry.sold, entry.got = (entry.sold or 0) + used, (entry.got or 0) + proceeds * used / count
+        left = left - used
+      end
+      if left == 0 then return end
+    end
+  end
+end
+
+-- What a run brought: value and units by row (2 greens, 3 blues, 4 epics, "other" for the rest), and what has no price.
+-- look(itemID) is the quality of an item whose link did not tell.
+function Runs.worth(P, run, look)
+  local worth = { value = { other = 0, [2] = 0, [3] = 0, [4] = 0 }, count = { [2] = 0, [3] = 0, [4] = 0 },
+    boe = 0, boeValue = 0, unpriced = 0, listed = 0, total = run.coin - (run.repair or 0) }
+  for itemID, entry in pairs(run.items) do
+    local quality = entry.q or look(itemID)
+    local left, each = entry.n - (entry.sold or 0), ns.Farms.value(P, itemID)
+    local value = (entry.got or 0) + left * each
+    local row = "other"
+    if quality and quality >= UNCOMMON and not P:commodity(itemID) then
+      row = math.min(quality, EPIC)
+      worth.count[row] = worth.count[row] + entry.n
+    end
+    worth.value[row] = worth.value[row] + value
+    worth.total = worth.total + value
+    if row ~= "other" and isBoE(P, itemID) then
+      worth.boe, worth.boeValue = worth.boe + entry.n, worth.boeValue + value
+      worth.epicBoE = worth.epicBoE or row == EPIC
+    end
+    if each == 0 then
+      worth.unpriced = worth.unpriced + left
+      worth.listed = worth.listed + left * (P:vendor(itemID) or 0)
+    end
+  end
+  return worth
+end
+
+function Runs.seconds(run, now)
+  return math.max(0, (run.doneAt or now) - run.start)
+end
+
+function Runs.perHour(gold, seconds, entries)
+  return math.floor(gold * 3600 / math.max(seconds, entries * Runs.ENTRY_SECONDS))
+end
+
+local function ended(run)
+  return run.leftAt or run.doneAt or run.last
+end
+
+-- One learned last boss is the whole dungeon; more are its wings.
+local function wing(bosses, run)
+  local known = run.id and bosses[run.id]
+  local first = known and next(known)
+  if not run.boss or not first or not next(known, first) or not known[run.boss.id] then return "", "" end
+  return ":" .. run.boss.id, run.boss.name and ", " .. run.boss.name or ""
+end
+
+local function newGroup(key, name)
+  return { key = key, name = name, runs = {}, finished = 0, other = 0, wall = 0, gained = 0, done = 0, gold = 0, coin = 0,
+    repair = 0, boe = 0, boeValue = 0, unpriced = 0, listed = 0, value = { other = 0, [2] = 0, [3] = 0, [4] = 0 },
+    count = { [2] = 0, [3] = 0, [4] = 0 } }
+end
+
+local function add(group, run, worth)
+  group.finished = group.finished + 1
+  group.done, group.gold = group.done + run.doneAt - run.start, group.gold + worth.total
+  group.coin, group.repair = group.coin + run.coin, group.repair + (run.repair or 0)
+  for _, field in ipairs({ "boe", "boeValue", "unpriced", "listed" }) do group[field] = group[field] + worth[field] end
+  for row, value in pairs(worth.value) do group.value[row] = group.value[row] + value end
+  for row, count in pairs(worth.count) do group.count[row] = group.count[row] + count end
+end
+
+-- Averages are taken over the finished runs; gold per hour over all of them, by the clock.
+local function average(group)
+  local n = group.finished
+  if n >= MIN_FINISHED then group.gph = Runs.perHour(group.gained, group.wall, #group.runs) end
+  if n == 0 then return end
+  group.done = group.done / n
+  for _, field in ipairs({ "gold", "coin", "repair", "boeValue", "listed" }) do
+    group[field] = math.floor(group[field] / n + 0.5)
+  end
+  for _, field in ipairs({ "boe", "unpriced" }) do group[field] = group[field] / n end
+  for row, value in pairs(group.value) do group.value[row] = math.floor(value / n + 0.5) end
+  for row, count in pairs(group.count) do group.count[row] = count / n end
+end
+
+-- args: P, now, bosses, look and chars, a list of { name =, runs = } in the order they were made.
+-- The dungeons of the last 30 days, the best gold per hour first, each with its runs, the newest first.
+function Runs.dungeons(args)
+  local groups, list = {}, {}
+  for _, char in ipairs(args.chars) do
+    local before
+    for _, run in ipairs(char.runs) do
+      local gap = before and run.start - ended(before) or 0
+      before = run
+      if run.state and args.now - run.start <= DAYS then
+        local suffix, title = wing(args.bosses, run)
+        local key = (run.id or run.name or "?") .. suffix
+        local group = groups[key]
+        if not group then
+          group = newGroup(key, (run.name or "Dungeon") .. title)
+          groups[key], list[#list + 1] = group, group
+        end
+        local worth = Runs.worth(args.P, run, args.look)
+        group.wall = group.wall + math.max(0, ended(run) - run.start) + (gap > 0 and gap < GAP_SECONDS and gap or 0)
+        group.gained = group.gained + worth.total
+        if run.state == "done" then add(group, run, worth) else group.other = group.other + 1 end
+        group.runs[#group.runs + 1] = { run = run, list = char.runs, char = char.name, worth = worth }
+        group.size = group.size or run.size
+        group.mixed = group.mixed or group.size ~= run.size
+      end
+    end
+  end
+  for _, group in ipairs(list) do
+    average(group)
+    table.sort(group.runs, function(a, b) return a.run.start > b.run.start end)
+  end
+  table.sort(list, function(a, b)
+    if (a.gph == nil) ~= (b.gph == nil) then return a.gph ~= nil end
+    if a.gph and a.gph ~= b.gph then return a.gph > b.gph end
+    if #a.runs ~= #b.runs then return #a.runs > #b.runs end
+    return a.name < b.name
+  end)
+  return list
+end

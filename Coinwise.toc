@@ -20,6 +20,7 @@ Core\Pricing.lua
 Core\Deals.lua
 Core\Farms.lua
 Core\Session.lua
+Core\Runs.lua
 Core\Ranker.lua
 Core\Scout.lua
 Core\Seller.lua
@@ -38,6 +39,8 @@ Services\Mail.lua
 Services\LootTracker.lua
 Services\Merchant.lua
 Services\Waypoint.lua
+Services\Dungeon.lua
+Services\DungeonRuns.lua
 Services\DungeonLog.lua
 Services\App.lua
 
@@ -52,3 +55,5 @@ UI\SellView.lua
 UI\ProfitView.lua
 UI\KeepView.lua
 UI\TrackerBar.lua
+UI\DungeonBar.lua
+UI\DungeonView.lua

@@ -8,6 +8,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - What to do with the goods you hold: list them, wait, lower the price or sell them to a vendor.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
+- **Dungeons** in the panel's Farming view: average gold and time per run and gold per hour for each dungeon. A run
+  starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character.
 - **Ready now** in the panel: profession cooldowns and the Salt Shaker across your characters on this realm and
   faction, with a chat line at login. Each character shows up after it has logged in once and, for recipes, opened
@@ -54,6 +56,12 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 - Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.
 - Loot is an estimate, shown apart from coins. Loot with no known price is only counted. Farm runs are saved as what
   you looted, so older runs are valued by the same rules as new ones.
+
+- Dungeon gold per hour needs 3 finished runs, uses the last 30 days and assumes at most 5 entries an hour. Repairs
+  are shared by the runs since the last one, so they are approximate.
+- Gear from dungeons has no price until it sells. What the game says a vendor pays is shown apart and not counted.
+- When a group leader resets the dungeon, your client may not say so. Within 10 minutes the old run then goes on unless
+  you pressed **Complete** or **Left early**.
 
 ## What it learns
 

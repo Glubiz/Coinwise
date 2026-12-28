@@ -17,7 +17,7 @@ test("nothing derived is saved", function()
   local keys = {}
   for key in pairs(CoinwiseDB) do keys[#keys + 1] = key end
   table.sort(keys)
-  eq(keys, { "chars", "customFarms", "farms", "items", "markets", "merchants", "observed", "reminders", "settings",
+  eq(keys, { "chars", "customFarms", "dungeonBosses", "farms", "items", "markets", "merchants", "observed", "reminders", "settings",
     "vendorSeen", "vendorSold", "version" })
 end)
 

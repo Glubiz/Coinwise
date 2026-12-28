@@ -6,7 +6,8 @@ local Mock = dofile("tests/wowmock.lua")
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
 local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
-  "ProfitView", "KeepView", "TrackerBar", "MinimapButton" }
+  "ProfitView", "KeepView", "TrackerBar", "DungeonBar", "DungeonView",
+  "MinimapButton" }
 
 -- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
 -- side (0.52 em on average for English text; Arial Narrow is about 0.41).
@@ -2353,4 +2354,165 @@ test("Ready now lists three ready cooldowns, says how many more, and to log in",
   click(panel(), "Farming")
   m.wait()
   assert(not allText(panel()):find("Ready now", 1, true), "town only")
+end)
+
+local function enter(m, name, id)
+  m.place, m.instance = { name = name, kind = id and "party" or "none", id = id or 0 }, id ~= nil
+  m.fire("PLAYER_ENTERING_WORLD", false, false)
+  m.wait()
+end
+
+local function bar()
+  return named("CoinwiseDungeonBar")
+end
+
+local function dungeons()
+  return named("CoinwiseDungeons")
+end
+
+local function lootLine(m, id, name)
+  m.fire("CHAT_MSG_LOOT", "You receive loot: |cff1eff00|Hitem:" .. id .. "::::|h[" .. name .. "]|h|r.")
+end
+
+local function dungeonRun(ns, m, name, id, coin, how)
+  enter(m, name, id)
+  m.advance(4800)
+  m.money = m.money + coin
+  m.fire("PLAYER_MONEY")
+  for item = 900, 903 do lootLine(m, item, "Gear " .. item) end
+  ns.DungeonRuns[how or "complete"]()
+  enter(m, "Azeroth")
+end
+
+local function gear(m)
+  for i = 0, 3 do
+    m.itemInfo[900 + i] = { name = "Gear " .. 900 + i, stack = 1, vendor = 1234567, bind = 2 }
+    m.quality[900 + i] = 1 + i
+  end
+end
+
+test("the dungeon bar comes by itself, with buttons for each state", function()
+  local _, m = boot()
+  gear(m)
+  eq(bar(), nil)
+  enter(m, "The Temple of Atal'Hakkar", 109)
+  has(bar(), "The Temple of Atal'Hakkar, run 1")
+  m.money = m.money + 98765432
+  m.fire("PLAYER_MONEY")
+  lootLine(m, 900, "Gear 900")
+  m.advance(5000)
+  m.wait(1)
+  has(bar(), "Looted 9876g")
+  has(bar(), "1 item without a price")
+  layout(bar(), "bar")
+  click(bar(), "Complete")
+  m.wait()
+  has(bar(), "Done, 1 h 23 min")
+  layout(bar(), "bar done")
+  eq({ button(bar(), "Complete"), button(bar(), "Left early") }, {})
+  click(bar(), "Not finished yet")
+  m.wait()
+  click(bar(), "Left early")
+  m.wait()
+  has(bar(), "Left, 1 h 23 min")
+  m.advance(601)
+  m.wait(1)
+  has(bar(), "No run going")
+  layout(bar(), "bar start")
+  click(bar(), "Start")
+  m.wait()
+  has(bar(), "run 2")
+  enter(m, "Azeroth")
+  eq(bar():IsShown(), true, "a corpse run")
+  m.wait(601)
+  eq(bar():IsShown(), false)
+end)
+
+test("both trackers can be up without covering each other", function()
+  local ns, m = boot()
+  ns.LootTracker.start({ key = "mob:x", kind = "mob", name = "X", zone = "Durotar", drops = {} })
+  m.wait()
+  enter(m, "Stratholme", 329)
+  eq({ named("CoinwiseTracker"):IsShown(), bar():IsShown() }, { true, true })
+  has(named("CoinwiseTracker"), "Paused")
+  local top, below = named("CoinwiseTracker").points[1][5], bar().points[1][5]
+  assert(top - 80 > below, "overlap")
+end)
+
+test("the Dungeon runs window opens from Farming, also when empty", function()
+  local ns, m = boot()
+  ns.Panel.toggle()
+  m.wait()
+  assert(not button(panel(), "Dungeons"), "farming only")
+  click(panel(), "Farming")
+  m.wait()
+  click(panel(), "Dungeons")
+  m.wait()
+  has(dungeons(), "Enter a dungeon and Coinwise starts by itself.")
+  eq(button(dungeons(), "Start").enabled, false)
+  layout(dungeons(), "no runs")
+  enter(m, "Stratholme", 329)
+  has(dungeons(), "Your first run is being timed.")
+end)
+
+test("the Dungeon runs window: figures, wings, change, remove and undo", function()
+  local ns, m = boot()
+  gear(m)
+  ns.App.db.dungeonBosses[189] = { [1] = "High Inquisitor Whitemane", [2] = "Herod" }
+  for i = 1, 5 do
+    m.group = i % 2 * 5
+    enter(m, "Scarlet Monastery", 189)
+    m.advance(4700)
+    m.money = m.money + 123456789
+    m.fire("PLAYER_MONEY")
+    for item = 900, 903 do lootLine(m, item, "Gear " .. item) end
+    m.fire("ENCOUNTER_END", 1, "High Inquisitor Whitemane", 1, 5, 1)
+    enter(m, "Azeroth")
+  end
+  dungeonRun(ns, m, "Blackrock Depths", 230, 50000)
+  dungeonRun(ns, m, "Blackrock Spire", 229, 50000, "early")
+  m.repairCost = 999999
+  m.fire("MERCHANT_SHOW")
+  m.repairCost, m.money = 0, m.money - 999999
+  m.fire("PLAYER_MONEY")
+  m.fire("MERCHANT_CLOSED")
+  ns.DungeonView.toggle()
+  m.wait()
+  for _, text in ipairs({ "Scarlet Monastery, High Inquisitor Whitemane", "5 finished runs in 30 days", "12345g",
+    "Too few runs", "None finished", "No price", "Repairs, about", "Without epics", "Items without a price: 4.0 a run.",
+    "Vendor value the game lists, not confirmed: 493g", "BoE items: 3.0 a run, none sold yet.", "5 players, epic BoE",
+    "solo" }) do
+    has(dungeons(), text)
+  end
+  layout(dungeons(), "runs")
+  assert(dungeons().h <= 700, "too high: " .. dungeons().h)
+  local function firstRow()
+    for _, r in ipairs(regions) do if r.entry and visible(r) then return r end end
+  end
+  firstRow().change.scripts.OnClick()
+  m.wait()
+  has(dungeons(), "4 finished runs in 30 days")
+  has(dungeons(), "Scarlet Monastery\n")
+  layout(dungeons(), "changed")
+  local gone = firstRow()
+  gone.remove.scripts.OnClick()
+  m.wait()
+  has(dungeons(), "Run removed")
+  layout(dungeons(), "removed")
+  click(dungeons(), "Undo")
+  m.wait()
+  assert(not allText(dungeons()):find("Run removed", 1, true), "undone")
+  ns.DungeonView.toggle()
+  for _, char in pairs(ns.App.db.chars) do
+    char.dungeons.runs = { char.dungeons.runs[#char.dungeons.runs] }
+  end
+  ns.DungeonView.toggle()
+  m.wait()
+  layout(dungeons(), "only a run left early")
+  firstRow().remove.scripts.OnClick()
+  m.wait()
+  layout(dungeons(), "last run removed")
+  click(dungeons(), "Undo")
+  m.wait()
+  has(dungeons(), "Blackrock Spire")
 end)

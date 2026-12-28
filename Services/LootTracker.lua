@@ -5,7 +5,9 @@ ns.LootTracker = Tracker
 
 local COIN_GRACE = 1.5
 local money, lootClosedAt = nil, nil
-local lootOpen, atCounter = false, {}
+local lootOpen, atCounter, counterClosedAt = false, {}, nil
+-- Money and goods of a trade or a counter can arrive just after it closed.
+local COUNTER_GRACE = 2
 -- Source GUIDs stay in memory only: they are obfuscated per session.
 -- seen[corpse][item] is how many were counted but not yet taken, so a reopened window adds nothing and skinning does.
 local seen, seenNodes, slotted = {}, {}, {}
@@ -25,6 +27,16 @@ end
 
 local function changed()
   ns.Events.fire("SESSION_UPDATED", Tracker.session)
+end
+
+-- The session loot counts for: none while a dungeon run is counting it.
+local function farming()
+  return not ns.DungeonRuns.counting() and Tracker.session or nil
+end
+
+-- True while money and goods come from a merchant, the mail, a trade or the auction house.
+function Tracker.atCounter()
+  return next(atCounter) ~= nil or (counterClosedAt ~= nil and GetTime() - counterClosedAt <= COUNTER_GRACE)
 end
 
 function Tracker.start(farm)
@@ -55,8 +67,25 @@ function Tracker.pause()
   local session = Tracker.session
   if not session then return end
   if session.pausedAt then session:resume(time()) else session:pause(time()) end
+  session.forDungeon = nil
   changed()
 end
+
+-- A dungeon run pauses farming, which goes on after it.
+local inDungeon = false
+ns.Events.listen("DUNGEON_UPDATED", function()
+  local before, session = inDungeon, Tracker.session
+  inDungeon = ns.DungeonRuns.counting() ~= nil
+  if not session or before == inDungeon then return end
+  if inDungeon and not session.pausedAt then
+    session:pause(time())
+    session.forDungeon = true
+  elseif not inDungeon and session.forDungeon then
+    session:resume(time())
+    session.forDungeon = nil
+  end
+  changed()
+end)
 
 local function observe(npcID, guid)
   local observed = ns.App.db.observed
@@ -96,7 +125,7 @@ end
 
 local function readLoot()
   local inInstance = IsInInstance()
-  local session = Tracker.session
+  local session = farming()
   local corpses, sources, added, fresh, unmatched = {}, {}, {}, {}, {}
 
   for slot = 1, GetNumLootItems() do
@@ -172,7 +201,7 @@ ns.Events.on("LOOT_SLOT_CLEARED", function(slot)
       if left then left[cleared.itemID] = math.max(0, (left[cleared.itemID] or 0) - source.qty) end
     end
   end
-  local taken, session = unsourced[slot], Tracker.session
+  local taken, session = unsourced[slot], farming()
   if not taken or not session or secret(taken[2]) then return end
   unsourced[slot] = nil
   session:loot(taken[1], taken[2])
@@ -189,17 +218,22 @@ end)
 -- Only coin that arrives with a loot window is farm income; vendors, mail and repairs are not.
 ns.Events.on("PLAYER_MONEY", function()
   local now = GetMoney()
+  if secret(now) then
+    money = nil
+    return
+  end
   local delta = money and now - money or 0
   money = now
-  if not Tracker.session or delta <= 0 or next(atCounter) then return end
+  local session = farming()
+  if not session or delta <= 0 or next(atCounter) then return end
   if not lootOpen and not (lootClosedAt and GetTime() - lootClosedAt <= COIN_GRACE) then return end
-  Tracker.session:money(delta)
+  session:money(delta)
   changed()
 end)
 
-for _, counter in ipairs({ "MERCHANT", "MAIL" }) do
+for _, counter in ipairs({ "MERCHANT", "MAIL", "TRADE", "AUCTION_HOUSE" }) do
   ns.Events.on(counter .. "_SHOW", function() atCounter[counter] = true end)
-  ns.Events.on(counter .. "_CLOSED", function() atCounter[counter] = nil end)
+  ns.Events.on(counter .. "_CLOSED", function() atCounter[counter], counterClosedAt = nil, GetTime() end)
 end
 
 ns.Events.on("PLAYER_LOGOUT", Tracker.stop)

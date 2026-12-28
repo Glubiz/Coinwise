@@ -2,8 +2,8 @@
 local Mock = {}
 
 local SERVICES = { "Events", "Items", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
-  "Merchant", "App" }
-local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session",
+  "Merchant", "Dungeon", "DungeonRuns", "App" }
+local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session", "Runs",
   "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns" }
 
 local function install(m)
@@ -135,9 +135,10 @@ local function install(m)
       return item.name, nil, 1, 1, 1, "", "", item.stack or 20, "", 0, item.vendor or 1, 7, 0, item.bind or 0
     end,
     GetItemIconByID = function(id) return m.icons[id] end,
-    GetItemQualityByID = function(id) return m.quality[id] end,
+    GetItemQualityByID = function(id) return m.quality[tonumber(id) or tonumber(id:match("item:(%d+)"))] end,
     GetItemQualityColor = function(quality)
-      local rgb = ({ [0] = { 0.62, 0.62, 0.62 }, { 1, 1, 1 }, { 0.12, 1, 0 }, { 0, 0.44, 0.87 } })[quality]
+      local rgb = ({ [0] = { 0.62, 0.62, 0.62 }, { 1, 1, 1 }, { 0.12, 1, 0 }, { 0, 0.44, 0.87 },
+        { 0.64, 0.21, 0.93 } })[quality]
       return rgb[1], rgb[2], rgb[3], "ffffffff"
     end,
     RequestLoadItemDataByID = function(id) call("RequestLoadItemDataByID", id) end,
@@ -189,6 +190,15 @@ local function install(m)
   m.timers = {}
   _G.C_Timer = { After = function(seconds, fn) m.timers[#m.timers + 1] = { seconds, fn } end }
   _G.IsInInstance = function() return m.instance end
+  _G.GetInstanceInfo = function()
+    return m.place.name, m.place.kind, 1, "Normal", 5, 0, false, m.place.id, 5
+  end
+  _G.GetRepairAllCost = function() return m.repairCost, true end
+  _G.GetNumGroupMembers = function() return m.group end
+  _G.GetInventoryItemID = function(_, slot) return m.worn[slot] end
+  _G.LOOT_ITEM_SELF = "You receive loot: %s."
+  _G.LOOT_ITEM_SELF_MULTIPLE = "You receive loot: %sx%d."
+  _G.INSTANCE_RESET_SUCCESS = "%s has been reset."
   _G.GetSubZoneText = function() return m.subzone end
 
   _G.Enum = { UIMapType = { Zone = 3 }, TooltipDataLineType = { SellPrice = 11 },
@@ -251,7 +261,8 @@ function Mock.boot(opts)
   local m = { itemCooldowns = {}, now = 1800000000, clock = 100, ms = 0, rowMs = 0, reads = 0, throttleReady = true, rows = {},
     calls = {}, printed = {}, search = {}, keyInfo = {}, fullSearch = true, quoteSeconds = 30, itemInfo = {}, recipes = {},
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
-    instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
+    instance = false, place = { name = "Azeroth", kind = "none", id = 0 }, repairCost = 250, group = 0, worn = {},
+    subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
     guildWindow = false, auctions = {}, backpack = 16, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
   install(m)
@@ -267,7 +278,8 @@ function Mock.boot(opts)
 
   m.messages = {}
   for _, name in ipairs({ "SCAN_PROGRESS", "SCAN_DONE", "SCAN_FAILED", "LIVE_PRICE", "BUY_QUOTE", "BUY_DONE",
-    "BUY_FAILED", "DATA_CHANGED", "SESSION_UPDATED" }) do
+    "BUY_FAILED", "DATA_CHANGED", "SESSION_UPDATED",
+    "DUNGEON_UPDATED" }) do
     m.messages[name] = {}
     ns.Events.listen(name, function(...) table.insert(m.messages[name], { ... }) end)
   end

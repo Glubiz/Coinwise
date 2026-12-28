@@ -10,7 +10,7 @@ read_globals = {
   "BuyMerchantItem", "BuybackItem", "ATTACHMENTS_MAX_RECEIVE",
   "CreateFrame",
   "date", "debugprofilestop", "Enum", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxNumItems",
-  "GetInstanceInfo", "GetRepairAllCost", "C_EncounterJournal", "EJ_GetEncounterInfoByIndex",
+  "GetInstanceInfo", "GetInventoryItemID", "GetNumGroupMembers", "GetRepairAllCost", "C_EncounterJournal", "EJ_GetEncounterInfoByIndex",
   "GetInstanceLockTimeRemaining", "GetInstanceLockTimeRemainingEncounter",
   "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT",
   "GetCurrentRegion", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMerchantItemID",

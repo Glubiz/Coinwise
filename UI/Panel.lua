@@ -146,7 +146,9 @@ local function build()
   for i = 1, FARMS do w.farms[i] = farmButtons() end
   w.tryTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, TRIES do w.tries[i] = farmButtons() end
-  w.here = Theme.button(window, CONTENT, 42, "control", "Start here", function() start(nil) end)
+  w.here = Theme.button(window, (CONTENT - 6) / 2, 42, "control", "Start here", function() start(nil) end)
+  w.dungeons = Theme.button(window, (CONTENT - 6) / 2, 42, "control", "Dungeons",
+    function() ns.DungeonView.toggle() end)
   w.message = Theme.text(window, 16, "accent", CONTENT, true)
   w.half = Theme.text(window, 16, "warn", CONTENT, true)
 
@@ -156,7 +158,7 @@ end
 
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
-    "here", "message", "half", "readyTitle", "readyMore" }) do
+    "here", "dungeons", "message", "half", "readyTitle", "readyMore" }) do
     w[key]:Hide()
   end
   for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries, w.ready }) do
@@ -366,7 +368,8 @@ local function farming(P, result)
     flow.say(w.empty, "No listed farm fits your level. Start one where you stand.")
   end
   flow.y = flow.y + 6
-  flow.put(w.here, 42, 8)
+  flow.put(w.here, 0)
+  flow.put(w.dungeons, 42, 8, (CONTENT - 6) / 2 + 6)
 end
 
 function Panel.draw()

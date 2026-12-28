@@ -4,7 +4,6 @@ local _, ns = ...
 local CAP = 3000
 local TEXT = 120
 local RUNS = 2
-local GRACE = 600
 
 local ZONE_EVENTS = { PLAYER_ENTERING_WORLD = true, ZONE_CHANGED_NEW_AREA = true }
 local EVENTS = {
@@ -32,20 +31,9 @@ local function secret(value)
   return ns.Events.secret(value)
 end
 
-local function literal(text)
-  return (text:gsub("%p", "%%%0"))
-end
-
-local function matches(text, globalName)
-  local format = _G[globalName]
-  if not format then return false end
-  local pattern = literal((format:gsub("%%%d?%$?[sd]", "\1"))):gsub("\1", ".+")
-  return text:match("^" .. pattern .. "$") ~= nil
-end
-
 local function ownText(event, text)
   for _, globalName in ipairs(OWN_TEXT[event]) do
-    if matches(text, globalName) then return true end
+    if ns.Dungeon.match(text, globalName) then return true end
   end
   return false
 end
@@ -68,7 +56,7 @@ local function scrub(text)
   addName(names, "player", "self")
   for i = 1, 4 do addName(names, "party" .. i, "player") end
   for i = 1, 40 do addName(names, "raid" .. i, "player") end
-  for _, entry in ipairs(names) do text = text:gsub(literal(entry[1]), entry[2]) end
+  for _, entry in ipairs(names) do text = text:gsub(ns.Dungeon.literal(entry[1]), entry[2]) end
   return text:sub(1, TEXT)
 end
 
@@ -85,10 +73,6 @@ local function current()
   local log = ns.App.db.dungeonLog
   local run = log and log.runs and log.runs[#log.runs]
   if run and not run.closed then return run end
-end
-
-local function expired(run)
-  return run.leftAt and time() - run.leftAt >= GRACE
 end
 
 local function watchZones()
@@ -108,13 +92,13 @@ end
 
 local function expire()
   local run = current()
-  if run and expired(run) then close(run) end
+  if run and ns.Dungeon.expired(run) then close(run) end
 end
 
 local function add(event, args)
   local run = current()
   if not run or run.full then return end
-  if expired(run) then return close(run) end
+  if ns.Dungeon.expired(run) then return close(run) end
   run.entries[#run.entries + 1] = { t = time() - run.start, e = event, a = args }
   if #run.entries < CAP then return end
   run.full = true
@@ -138,7 +122,7 @@ local function chat(event, ...)
   if event == "CHAT_MSG_SYSTEM" and not hidden then
     if not own then return end
     local run = current()
-    if run and matches(text, "INSTANCE_RESET_SUCCESS") then run.reset = true end
+    if run and ns.Dungeon.match(text, "INSTANCE_RESET_SUCCESS") then run.reset = true end
   end
   local args = {}
   for i = 1, select("#", ...) do
@@ -231,31 +215,22 @@ local function listen(run)
   OWN_TEXT.CHAT_MSG_SYSTEM = resets
 end
 
--- Whether this is a 5-man dungeon, its map ID, and whether the client hid the instance type.
-local function place()
-  local _, kind, _, _, _, _, _, mapID = GetInstanceInfo()
-  local hidden = secret(kind)
-  if hidden then kind = select(2, IsInInstance()) end
-  if secret(mapID) then mapID = nil end
-  return not secret(kind) and kind == "party", mapID, hidden
-end
-
 -- Starts, continues or ends a run for where the player is now. Returns a run that has just started.
 local function follow()
   local run = current()
-  if run and expired(run) then
+  if run and ns.Dungeon.expired(run) then
     close(run)
     run = nil
   end
-  local inside, mapID, hidden = place()
+  local inside, mapID, hidden = ns.Dungeon.place()
   if not inside then
     if not run then return end
     run.leftAt = run.leftAt or time()
     listen(run)
-    C_Timer.After(run.leftAt + GRACE - time(), expire)
+    C_Timer.After(run.leftAt + ns.Dungeon.GRACE - time(), expire)
     return
   end
-  if run and ((run.leftAt and run.reset) or (mapID and run.id and mapID ~= run.id)) then
+  if run and ns.Dungeon.another(run, mapID) then
     close(run)
     run = nil
   end

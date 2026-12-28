@@ -100,6 +100,10 @@ local function idsByName()
       if ids[item.name] == nil then ids[item.name] = id else ids[item.name] = false end
     end
   end
+  -- Dungeon gear is sold under its full name, such as "of the Bear".
+  for name, id in pairs(ns.DungeonRuns.names()) do
+    if ids[name] == nil then ids[name] = id end
+  end
   -- A shared name means the one you have listed.
   for _, records in pairs(ns.App.char().holdings) do
     for id, entry in pairs(records) do
