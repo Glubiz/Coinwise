@@ -63,6 +63,8 @@ function Ranker.plays(args)
 
   local function add(list, play)
     if not play or (limit and play.seconds > limit) then return end
+    -- A pinned product is planned by its pin alone.
+    if play.itemID and play.itemID == args.pinned then return end
     if play.test then list = tests end
     list[#list + 1] = play
   end

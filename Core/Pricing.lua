@@ -30,7 +30,9 @@ local BOUND = { [1] = true, [4] = true }
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
-    proofs = context.vendorSold or {}, keep = context.keep, kept = ns.Keep.gold(context.keep),
+    proofs = context.vendorSold or {}, keep = context.keep,
+    -- The player's own list; `keep` may also hold what a pinned plan has set aside.
+    mine = context.mine or context.keep, kept = ns.Keep.gold(context.keep),
     invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {},
     lessons = context.lessons or context.market, learned = {} }, Pricing)
 end
@@ -313,6 +315,23 @@ end
 
 function Pricing:keptAll(id)
   return ns.Keep.units(self.keep, id) == math.huge
+end
+
+-- A material the player keeps back is not bought while you hold no more of it than that.
+function Pricing:holdsBack(id)
+  local units = ns.Keep.units(self.mine, id)
+  return units > 0 and (self.stock[id] or 0) <= units
+end
+
+function Pricing:keptByPlayer(id)
+  return ns.Keep.units(self.mine, id) == math.huge
+end
+
+-- What the units you hold of a material cost, kept and set aside ones too.
+function Pricing:paidValue(id)
+  local record = self.paid[id]
+  if not record then return 0 end
+  return record.unit * math.max(0, math.min(self.stock[id] or 0, record.qty - (record.listed or 0)))
 end
 
 -- Units you already have: bags, bank, mail and your auctions, seen by the last scan or posted since.

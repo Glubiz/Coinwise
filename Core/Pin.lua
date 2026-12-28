@@ -9,7 +9,18 @@ ns.Pin = Pin
 local ONE_EACH = 2
 
 local function count(value)
-  return type(value) == "number" and value >= 0
+  return type(value) == "number" and value >= 0 and value < math.huge
+end
+
+local function all(values, check)
+  for _, value in pairs(values) do
+    if not check(value) then return false end
+  end
+  return true
+end
+
+local function mark(value)
+  return type(value) == "boolean"
 end
 
 -- False for anything this version cannot work with.
@@ -19,6 +30,11 @@ function Pin.valid(pin)
   end
   for _, key in ipairs({ "figures", "got", "manual", "materials" }) do
     if type(pin[key]) ~= "table" then return false end
+  end
+  if not (all(pin.got, count) and all(pin.manual, mark) and pin.materials[1]) then return false end
+  if pin.recipeID ~= nil and not count(pin.recipeID) then return false end
+  for _, key in ipairs({ "cast", "grown", "seen", "vendored" }) do
+    if pin[key] ~= nil and not count(pin[key]) then return false end
   end
   for _, material in ipairs(pin.materials) do
     if type(material) ~= "table" or not (count(material.itemID) and count(material.need) and count(material.base)
@@ -67,8 +83,20 @@ function Pin.new(play, recipe, figures, have, now)
     figures = figures, got = {}, manual = {}, crafted = 0, listed = 0, t = now }
 end
 
+-- Crafts made: those announced, or more when the bags show more of the product.
+function Pin.crafted(pin)
+  if not pin.recipeID or pin.yield == 0 then return pin.crafted end
+  return math.max(pin.crafted, math.min(pin.qty, math.floor((pin.grown or 0) / pin.yield)))
+end
+
+-- Units of the product the plan has made or got.
+function Pin.made(pin)
+  if pin.recipeID then return Pin.crafted(pin) * pin.yield end
+  return pin.got[pin.itemID] or 0
+end
+
 function Pin.left(pin)
-  return math.max(0, pin.qty - pin.crafted)
+  return math.max(0, pin.qty - Pin.crafted(pin))
 end
 
 -- Units of one material still wanted: a craft uses its share up.
@@ -77,14 +105,25 @@ function Pin.needs(pin, material)
   return material.need / pin.qty * Pin.left(pin)
 end
 
--- What is bought to resell is remembered, since listing takes it out of the bags again.
-function Pin.observe(pin, have)
-  if pin.recipeID then return end
-  for _, material in ipairs(pin.materials) do
-    local id = material.itemID
-    local got = math.min(material.need, have(id) - material.base)
-    if got > (pin.got[id] or 0) then pin.got[id] = got end
+-- What is bought to resell is remembered, since listing takes it out of the bags again. A craft plan remembers
+-- that its materials were once complete, and how much the product has grown since pinning.
+function Pin.observe(pin, have, stock)
+  if not pin.recipeID then
+    for _, material in ipairs(pin.materials) do
+      local id = material.itemID
+      local got = math.min(material.need, have(id) - material.base)
+      if got > (pin.got[id] or 0) then pin.got[id] = got end
+    end
+    return
   end
+  local now = stock(pin.itemID)
+  if pin.seen and now > pin.seen then pin.grown = (pin.grown or 0) + now - pin.seen end
+  pin.seen = now
+  if pin.stocked then return end
+  for _, material in ipairs(pin.materials) do
+    if Pin.missing(pin, material, have) > 0 then return end
+  end
+  pin.stocked = true
 end
 
 -- Units still to get.
@@ -95,7 +134,7 @@ end
 
 -- True once anything was got for the plan.
 function Pin.bought(pin, have)
-  if next(pin.got) or pin.crafted > 0 then return true end
+  if next(pin.got) or Pin.crafted(pin) > 0 then return true end
   for _, material in ipairs(pin.materials) do
     if material.buy + material.vendor > 0 and have(material.itemID) > material.base then return true end
   end
@@ -117,7 +156,10 @@ function Pin.steps(pin, have, inMail)
   local allBought = true
   local function buyStep(key, materials)
     local missing = 0
-    for _, material in ipairs(materials) do missing = missing + Pin.missing(pin, material, have) end
+    -- Once complete, materials that went are not asked for again unless the step is unticked.
+    if not pin.stocked or pin.manual[key] == false then
+      for _, material in ipairs(materials) do missing = missing + Pin.missing(pin, material, have) end
+    end
     allBought = allBought and missing == 0
     add(key, "buy", missing == 0, materials, missing)
   end
@@ -157,7 +199,7 @@ function Pin.reserved(pin, have)
     for _, material in ipairs(pin.materials) do
       reserve(material.itemID, math.min(have(material.itemID), Pin.needs(pin, material)))
     end
-    reserve(pin.itemID, pin.crafted * pin.yield - pin.listed)
+    reserve(pin.itemID, Pin.made(pin) - pin.listed)
   else
     for _, material in ipairs(pin.materials) do reserve(material.itemID, (pin.got[material.itemID] or 0) - pin.listed) end
   end

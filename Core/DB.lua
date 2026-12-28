@@ -80,6 +80,8 @@ function DB.trim(db, day, now)
   end
   for _, char in pairs(db.chars) do
     if char.profit then ns.Ledger.trim(char.profit, day, now) end
+    ns.Keep.repair(char)
+    if char.pin and not ns.Pin.valid(char.pin) then char.pin = nil end
   end
   trimObserved(db.observed)
 end

@@ -23,10 +23,20 @@ function Pins.get()
   return char.pin
 end
 
+local function count(itemID)
+  return ns.App.count(itemID)
+end
+
+local function observe(pin)
+  ns.Pin.observe(pin, have, count)
+end
+
 function Pins.pin(play)
   local recipe = play.recipeID and ns.App.char().recipes[play.recipeID]
   local spend, back, profit = ns.Pin.figures(play)
-  ns.App.char().pin = ns.Pin.new(play, recipe, { spend = spend, back = back, profit = profit }, have, time())
+  local pin = ns.Pin.new(play, recipe, { spend = spend, back = back, profit = profit }, have, time())
+  pin.seen = count(pin.itemID)
+  ns.App.char().pin = pin
   changed()
 end
 
@@ -59,11 +69,8 @@ local function lost(pin)
   return recipe.profession ~= nil and next(char.professions) ~= nil and not char.professions[recipe.profession]
 end
 
--- The pin, its steps, the current one, and the play for what is still to buy or why there is none.
-function Pins.state()
-  local pin = Pins.get()
-  if not pin then return nil end
-  ns.Pin.observe(pin, have)
+local function inspect(pin)
+  observe(pin)
   local state = { pin = pin, steps = ns.Pin.steps(pin, have, inMail), bought = ns.Pin.bought(pin, have) }
   for _, step in ipairs(state.steps) do
     if not step.done then
@@ -86,13 +93,25 @@ function Pins.state()
   return state
 end
 
+-- The pin, its steps, the current one, and the play for what is still to buy or why there is none. A pin that
+-- fails to work out is marked broken, so that the panel can still offer to unpin it.
+function Pins.state()
+  local pin = Pins.get()
+  if not pin then return nil end
+  local ok, state = pcall(inspect, pin)
+  if ok then return state end
+  return { pin = pin, steps = {}, broken = true }
+end
+
 -- The kept items with the pin's goods added, so that no other plan or advice uses them.
 function Pins.keep()
   local keep, pin = ns.App.char().keep, Pins.get()
   if not pin then return keep end
-  ns.Pin.observe(pin, have)
-  local reserved = ns.Pin.reserved(pin, have)
-  if not next(reserved) then return keep end
+  local ok, reserved = pcall(function()
+    observe(pin)
+    return ns.Pin.reserved(pin, have)
+  end)
+  if not ok or not next(reserved) then return keep end
   local items = {}
   for itemID in pairs(keep and keep.items or {}) do items[itemID] = ns.Keep.units(keep, itemID) end
   for itemID, qty in pairs(reserved) do items[itemID] = (items[itemID] or 0) + qty end
@@ -109,18 +128,31 @@ ns.Events.listen("BUY_DONE", function(itemID, qty)
       pin.got[itemID] = pin.recipeID and got or math.min(material.need, got)
     end
   end
+  pcall(observe, pin)
   changed()
 end)
 
-local function sold(itemID, qty)
+-- Only what the plan has made counts as listed or sold, so older units do not finish its last step.
+local function sold(itemID, qty, toVendor)
   local pin = Pins.get()
   if not pin or pin.itemID ~= itemID then return end
-  pin.listed = pin.listed + qty
+  observe(pin)
+  local counted = math.max(0, math.min(qty, ns.Pin.made(pin) - pin.listed))
+  pin.listed = pin.listed + counted
+  if toVendor then pin.vendored = (pin.vendored or 0) + counted end
   changed()
 end
 
-ns.Events.listen("LISTED", sold)
-ns.Events.listen("VENDOR_SOLD", sold)
+ns.Events.listen("LISTED", function(itemID, qty) sold(itemID, qty) end)
+ns.Events.listen("VENDOR_SOLD", function(itemID, qty) sold(itemID, qty, true) end)
+
+ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
+  local pin = Pins.get()
+  if not pin or pin.itemID ~= itemID then return end
+  local back = math.min(qty, pin.vendored or 0)
+  pin.listed, pin.vendored = pin.listed - back, (pin.vendored or 0) - back
+  changed()
+end)
 
 -- Mail arriving in the bags changes no total, so the steps are compared to tell the panel.
 local seen
@@ -139,6 +171,7 @@ ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
   if ns.Events.secret(unit) or unit ~= "player" or ns.Events.secret(spellID) then return end
   local pin = Pins.get()
   if not pin or pin.recipeID ~= spellID then return end
-  pin.crafted = pin.crafted + 1
+  -- Counted on from what the bags already showed.
+  pin.crafted = ns.Pin.crafted(pin) + 1
   changed()
 end)

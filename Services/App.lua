@@ -107,7 +107,7 @@ function App.pricing(own)
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
-    money = GetMoney(), keep = keep,
+    money = GetMoney(), keep = keep, mine = App.char().keep or {},
     vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
@@ -140,7 +140,8 @@ function App.plays(mode, minutes)
   local request = GetTime() .. mode .. ":" .. minutes
   if plannedFor == request then return planned end
   local ctx = App.context(minutes)
-  planned = ns.Ranker.plays({ P = App.pricing(), char = App.char(), farms = farms(), ownFarms = App.db.farms,
+  local pin = ns.Pins.get()
+  planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = farms(), ownFarms = App.db.farms,
     mode = mode, minutes = ctx.minutes, ctx = ctx, now = time() })
   plannedFor = request
   return planned

@@ -53,12 +53,13 @@ function View.build(parent, contentWidth, report)
   for i = 1, STEPS do w.rows[i] = row() end
   w.warn = Theme.text(window, 16, "warn", width, true)
   w.done = Theme.text(window, 17, "profit", width, true)
+  w.sure = Theme.text(window, 16, "warn", width, true)
   w.profit = Theme.button(window, width, 44, "accent", "Show Profit", toProfit)
   w.unpin = Theme.button(window, 90, 32, "plain", "Unpin", ns.Pins.unpin)
   w.pause = Theme.button(window, 90, 32, "plain", "Pause", function() ns.Pins.pause(true) end)
   w.foot = Theme.text(window, 15, "secondary", width, true)
   w.foot:SetText("Prices are checked again before you buy anything.")
-  content = { w.heading, w.head, w.figures, w.warn, w.done, w.profit, w.unpin, w.pause, w.foot }
+  content = { w.heading, w.head, w.figures, w.sure, w.warn, w.done, w.profit, w.unpin, w.pause, w.foot }
 end
 
 function View.hide()
@@ -183,6 +184,14 @@ local function drawStep(frame, P, state, step)
   flow.put(frame, height, current and 4 or 0)
 end
 
+-- All that is left of a plan that cannot be worked out.
+function View.broken(panelFlow)
+  panelFlow.say(w.warn, "Your pinned plan cannot be shown.", 8)
+  Theme.place(w.unpin, window, 6, panelFlow.y + 4)
+  w.unpin:Show()
+  panelFlow.y = panelFlow.y + 40
+end
+
 function View.draw(panelFlow, state)
   flow = panelFlow
   local P, pin = ns.App.pricing(true), state.pin
@@ -200,6 +209,8 @@ function View.draw(panelFlow, state)
     flow.put(w.profit, 44, 6)
     return
   end
+  local unconfirmed = pin.toVendor and not P:vendorProven(pin.itemID) and "The vendor price is not confirmed."
+  flow.say(w.sure, unconfirmed or nil, 8)
   flow.say(w.warn, state.why, 8)
   for i, frame in ipairs(w.rows) do
     if state.steps[i] then drawStep(frame, P, state, state.steps[i]) end

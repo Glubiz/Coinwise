@@ -432,6 +432,11 @@ local function town(P, result)
     flow.say(w.why, why and Theme.coins(why), 4)
     flow.say(w.sure, Theme.coins(top.sure), 12)
   else
+    -- A warning about the money stays on screen.
+    local unconfirmed = Theme.unconfirmed(P, top)
+    local shaky = unconfirmed or top.sure == ns.Deals.MOVED or top.confidence == "guess"
+    local warning = unconfirmed and "The vendor price is not confirmed. " or ""
+    if shaky then flow.say(w.sure, Theme.coins(warning .. top.sure), 8) end
     local lines = {}
     for _, line in ipairs({ note ~= "" and note or nil, why, top.sure }) do lines[#lines + 1] = line end
     w.why_link.lines = lines
@@ -505,12 +510,21 @@ local function content(pinned, P, result)
   local showing = pinned and not pinned.pin.paused
   header(showing)
   if showing then
-    ns.PinView.draw(flow, pinned)
+    if pinned.broken or not pcall(ns.PinView.draw, flow, pinned) then
+      ns.PinView.hide()
+      header(showing)
+      ns.PinView.broken(flow)
+    end
     return flow.say(w.message, message, 8)
   end
   local scanned = P.market.lastScan ~= nil
   local inTown = ns.App.db.settings.mode == MODES[1]
-  if pinned then flow.put(w.resume, 36, 8) end
+  -- Fully folded, the way back to a paused plan takes the place of "Pin this plan".
+  local folded = pinned and level >= LEVELS
+  if pinned and not folded then
+    resize(w.resume, CONTENT, 36)
+    flow.put(w.resume, 36, 8)
+  end
   local nothing = ns.Keep.nothing(P.money, P.kept)
   local limit = nothing and Theme.coins(nothing) or P:full() and ns.Deals.HALF
   if limit then flow.say(w.half, limit, 10) end
@@ -526,10 +540,12 @@ local function content(pinned, P, result)
   end
   flow.say(w.message, message, 8)
   flow.y = flow.y + 6
-  if w.top then
+  if w.top or folded then
+    local left = folded and w.resume or w.pinPlan
+    resize(left, (CONTENT - 6) / 2, 36)
     resize(w.keep, (CONTENT - 6) / 2, 36)
-    Theme.place(w.pinPlan, window, PAD, flow.y)
-    w.pinPlan:Show()
+    Theme.place(left, window, PAD, flow.y)
+    left:Show()
     Theme.place(w.keep, window, PAD + (CONTENT - 6) / 2 + 6, flow.y)
     w.keep:Show()
     flow.y = flow.y + 42
