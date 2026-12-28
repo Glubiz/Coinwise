@@ -8,7 +8,10 @@ local COLORS = {
   text = "ffffff", secondary = "b3bcc8", chart = "3d8fd6", above = "d9752e", band = "303a48", rest = "465262",
 }
 local STALE_SECONDS = 3600
+local NAME_SECONDS = 1
 local scanWidgets = {}
+-- Items drawn without a name, so that only their arrival redraws.
+local unnamed = {}
 Theme.scan = { running = false }
 
 function Theme.rgb(name)
@@ -87,7 +90,7 @@ function Theme.gain(copper)
 end
 
 function Theme.name(P, itemID)
-  ns.Items.get(itemID)
+  unnamed[itemID] = not ns.Items.get(itemID) or nil
   return P:name(itemID)
 end
 
@@ -184,9 +187,15 @@ function Theme.watch(window, draw, seconds)
   end
   ns.Events.on("AUCTION_HOUSE_SHOW", request)
   ns.Events.on("AUCTION_HOUSE_CLOSED", request)
-  -- Names arrive late. A scan asks for thousands of them, so wait for it to finish.
-  ns.Events.on("ITEM_DATA_LOAD_RESULT", function()
-    if not Theme.scan.running then request() end
+  -- Names arrive late and in bursts: one redraw a second at most, and none for items not on screen.
+  local namedAt, nameQueued = 0, false
+  ns.Events.on("ITEM_DATA_LOAD_RESULT", function(itemID, success)
+    if not success or not unnamed[itemID] or nameQueued or Theme.scan.running or not window:IsShown() then return end
+    nameQueued = true
+    C_Timer.After(math.max(0, namedAt + NAME_SECONDS - GetTime()), function()
+      nameQueued, namedAt = false, GetTime()
+      request()
+    end)
   end)
   return request
 end

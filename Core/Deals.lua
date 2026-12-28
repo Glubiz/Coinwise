@@ -4,8 +4,8 @@ local Deals = {}
 ns.Deals = Deals
 
 local AUCTION_SECONDS = 60
-local CAST_SECONDS = 3
-local SPREAD = { own = 0.1, some = 0.2, guess = 0.3, vendor = 0 }
+local CAST_SECONDS = 10
+local SPREAD = { own = 0.1, some = 0.2, guess = 0.3, vendor = 0, listing = 0.2 }
 local money = ns.Format.money
 
 Deals.MAX_CRAFTS = 200
@@ -13,6 +13,7 @@ Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
 
 function Deals.sure(P, itemID, confidence)
   if confidence == "vendor" then return "Certain. Vendors always pay this." end
+  if confidence == "listing" then return "The vendor price is fixed. The listings may be gone." end
   if confidence == "own" then
     return "Fairly sure. You sold " .. P:sold(itemID) .. " in the last two weeks."
   end
@@ -27,7 +28,7 @@ local function play(P, fields)
   fields.gph = math.floor(fields.gain * 3600 / fields.seconds)
   fields.low = math.floor(fields.gph * (1 - spread))
   fields.high = math.floor(fields.gph * (1 + spread))
-  fields.sure = Deals.sure(P, fields.itemID, fields.confidence)
+  fields.sure = fields.sure or Deals.sure(P, fields.itemID, fields.confidence)
   fields.id = fields.kind .. ":" .. (fields.recipeID or fields.itemID)
   return fields
 end
@@ -46,11 +47,18 @@ local function auctionSale(P, itemID, unit, units)
   return sum, net
 end
 
--- Buys each item from the cheaper of the auction ladder and a vendor. Nil when there is not enough.
+-- Uses your own stock first, then buys from the cheaper of the auction ladder and a vendor.
+-- Nil when there is not enough.
 function Deals.shop(P, needs)
-  local basket = { cost = 0, vendorCost = 0, buys = {}, vendor = {} }
+  local basket = { cost = 0, vendorCost = 0, ownedCost = 0, buys = {}, vendor = {}, owned = {} }
   for _, itemID in ipairs(ns.Stats.sortedKeys(needs)) do
     local need = needs[itemID]
+    local held = math.min(need, P:owned(itemID))
+    if held > 0 then
+      basket.owned[#basket.owned + 1] = { itemID = itemID, qty = held }
+      basket.ownedCost = basket.ownedCost + P:ownedValue(itemID, held)
+      need = need - held
+    end
     local latest = P.market.latest[itemID]
     local tiers = latest and latest.tiers
     local price = ns.VendorGoods and ns.VendorGoods[itemID]
@@ -67,7 +75,7 @@ function Deals.shop(P, needs)
     end
     basket.cost = basket.cost + cost
   end
-  basket.cost = basket.cost + basket.vendorCost
+  basket.cost = basket.cost + basket.vendorCost + basket.ownedCost
   return basket
 end
 
@@ -107,19 +115,29 @@ local function craftLimit(recipe, opts)
 end
 
 local function craftPlay(P, recipe, kind, crafts, basket, fields)
-  if basket.cost > basket.vendorCost then
-    fields.sum[#fields.sum + 1] = { label = "Materials from the auction house", copper = basket.vendorCost - basket.cost }
+  local bought = basket.cost - basket.vendorCost - basket.ownedCost
+  if bought > 0 then
+    fields.sum[#fields.sum + 1] = { label = "Materials from the auction house", copper = -bought }
+  end
+  if basket.ownedCost > 0 then
+    fields.sum[#fields.sum + 1] = { label = "Materials you already have", copper = -basket.ownedCost }
+    for _, held in ipairs(basket.owned) do
+      fields.reason = fields.reason .. " Use " .. held.qty .. " " .. P:name(held.itemID) .. " you already have."
+    end
   end
   if basket.vendorCost > 0 then
     fields.sum[#fields.sum + 1] = { label = "Materials from a vendor", copper = -basket.vendorCost }
-    for _, bought in ipairs(basket.vendor) do
-      fields.reason = fields.reason .. " Buy " .. bought.qty .. " " .. P:name(bought.itemID) .. " from a vendor."
+    for _, stock in ipairs(basket.vendor) do
+      fields.reason = fields.reason .. " Buy " .. stock.qty .. " " .. P:name(stock.itemID) .. " from a vendor."
     end
   end
   fields.kind, fields.recipeID, fields.itemID, fields.qty = kind, recipe.id, recipe.itemID, crafts
   fields.title = "Craft " .. crafts .. " x " .. (P:name(recipe.itemID))
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
   fields.town, fields.buys = true, basket.buys
+  if fields.confidence == "vendor" and #basket.buys > 0 then
+    fields.sure = "Certain sale: vendors always pay this. The material listings may be gone."
+  end
   return play(P, fields)
 end
 
@@ -129,10 +147,11 @@ function Deals.craft(P, recipe, opts)
   if not unit then return nil end
 
   local limit, why = craftLimit(recipe, opts)
-  local demand = P:demand(itemID)
-  local wanted = math.floor(demand / yield)
+  local demand, open = P:demand(itemID), P:wanted(itemID)
+  local wanted = math.floor(open / yield)
   if wanted < limit then
     limit, why = wanted, "Demand: about " .. math.floor(demand) .. " sell a day."
+    if open < demand then why = why .. " What you already have or listed counts against it." end
   end
 
   local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
@@ -171,7 +190,7 @@ function Deals.cooldown(P, recipe, readyAt, now)
   if not basket then return nil end
 
   local itemID, yield = recipe.itemID, recipe.min or 1
-  local unit = P:sell(itemID)
+  local unit = P:wanted(itemID) >= 1 and P:sell(itemID)
   local vendor = P:vendor(itemID) or 0
   local sum, worth, confidence, reason
   if unit then
@@ -199,7 +218,7 @@ function Deals.flip(P, itemID)
   if low > Deals.FLIP_BELOW * usual.mid or not P:sell(itemID) then return nil end
 
   local tiers = P.market.latest[itemID].tiers
-  local demand = P:demand(itemID)
+  local demand = P:wanted(itemID)
   local qty, cost, best = 0, 0, nil
   for i, tier in ipairs(tiers) do
     if tier[1] > Deals.FLIP_BELOW * usual.mid or qty + tier[2] > demand then break end
@@ -239,7 +258,7 @@ function Deals.vendorFlip(P, itemID)
   local _, _, maxUnit = ns.Ladder.take(latest.tiers, qty)
   return play(P, {
     kind = "vendorflip", itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
-    confidence = "vendor",
+    confidence = "listing",
     title = "Buy " .. qty .. " x " .. P:name(itemID) .. " and sell to a vendor",
     reason = "Listed below the " .. money(price) .. " a vendor pays.",
     sum = { { label = "Vendor pays " .. money(price) .. " each", copper = price * qty },

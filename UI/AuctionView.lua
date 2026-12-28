@@ -100,8 +100,8 @@ function View.open()
   if tab.opened then tab.opened() end
 end
 
-function View.show(itemID)
-  View.tabs[1].want(itemID)
+function View.show(itemID, playID)
+  View.tabs[1].want(itemID, playID)
   View.open()
   showTab(1)
 end

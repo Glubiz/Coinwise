@@ -164,7 +164,9 @@ local function trend(series)
   if change <= -TREND_CHANGE and after <= before * (1 - TREND_STEP) then return result("fall", "Wait", -change) end
 end
 
-function Patterns.analyse(series, day)
+-- proven is P:proven(itemID): a thin market gets no verdict to act on.
+function Patterns.analyse(series, day, proven)
+  if proven == false then return result("learning", "Learning", 0, { reason = "Too few are listed to trust the price." }) end
   local usual = ns.History.usual(series)
   if not usual or usual.n < 3 then return result("learning", "Learning", 0) end
 

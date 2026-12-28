@@ -5,6 +5,10 @@ ns.Professions = Professions
 
 -- Enum.CraftingReagentType.Basic
 local BASIC = 1
+-- Recipes with a cooldown: the twelve transmutes and Mooncloth.
+local COOLDOWN_RECIPES = { [11479] = true, [11480] = true, [17187] = true, [17559] = true, [17560] = true,
+  [17561] = true, [17562] = true, [17563] = true, [17564] = true, [17565] = true, [17566] = true, [18560] = true,
+  [25146] = true }
 local openName
 
 local function readSkills()
@@ -38,15 +42,23 @@ local function readRecipe(char, id)
   if not reagents or #reagents == 0 then return end
 
   local left, isDay, _, maxCharges = C_TradeSkillUI.GetRecipeCooldown(id)
-  local cooldown = char.recipes[id] ~= nil and char.recipes[id].cooldown
+  -- The name catches new transmutes on English clients; other languages rely on the ID.
+  local cooldown = (char.recipes[id] ~= nil and char.recipes[id].cooldown) or COOLDOWN_RECIPES[id] == true
+    or (schematic.name or ""):find("^Transmute") ~= nil
   if not ns.Events.secret(left) then
     cooldown = cooldown or left ~= nil or isDay == true or (maxCharges or 0) > 0
     char.cooldowns[id] = left and left > 0 and math.floor(time() + left) or nil
   end
 
+  local spell = C_Spell.GetSpellInfo(id)
+  local castTime = spell and spell.castTime
+  local castSeconds
+  if castTime and not ns.Events.secret(castTime) and castTime > 0 then castSeconds = castTime / 1000 end
+
   ns.Items.get(schematic.outputItemID)
   char.recipes[id] = { id = id, name = schematic.name, profession = openName, itemID = schematic.outputItemID,
-    min = schematic.quantityMin, max = schematic.quantityMax, reagents = reagents, cooldown = cooldown }
+    min = schematic.quantityMin, max = schematic.quantityMax, reagents = reagents, cooldown = cooldown,
+    castSeconds = castSeconds }
 end
 
 -- Guild and NPC windows show recipes that are not this character's.

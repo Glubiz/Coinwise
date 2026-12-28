@@ -4,11 +4,14 @@ local Theme = ns.Theme
 
 local PAD = 20
 local TIERS, SUMS, SKIPS = 6, 6, 3
+local ROW_HEIGHT = 88
 
-local list, request, wantedItem
+local list, request, wanted
 local w = { tiers = {}, sums = {}, skips = {} }
 -- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done".
 local buying = {}
+-- A purchase whose outcome is unknown: {itemID=, text=, seen=}. Outlives the window.
+local unknown
 
 -- A confirmed purchase cannot be taken back, so its state stays until the server answers.
 local function reset()
@@ -32,14 +35,16 @@ local function percentBelow(P, itemID)
 end
 
 local function buildRow(row, width)
-  row.title = Theme.text(row, 17, "text", width - 154)
+  row.title = Theme.text(row, 17, "text", width - 24, true)
+  row.title:SetMaxLines(2)
   Theme.place(row.title, row, 12, 8)
-  row.reason = Theme.text(row, 14, "secondary", width - 154)
-  Theme.place(row.reason, row, 12, 31)
+  row.reason = Theme.text(row, 14, "secondary", width - 154, true)
+  row.reason:SetMaxLines(2)
+  Theme.place(row.reason, row, 12, 50)
   row.gain = Theme.text(row, 17, "accent", 120, false, "RIGHT")
-  Theme.place(row.gain, row, width - 132, 8)
+  Theme.place(row.gain, row, width - 132, 48)
   row.deal = Theme.text(row, 14, "secondary", 120, false, "RIGHT")
-  Theme.place(row.deal, row, width - 132, 31)
+  Theme.place(row.deal, row, width - 132, 70)
   row:SetScript("OnClick", function(self) pick(self.item) end)
 end
 
@@ -59,9 +64,13 @@ local function clickMain()
     w.message = ok and nil or text
   elseif buying.stage == "quoted" then
     buying.stage = "confirming"
-    if not ns.Buyer.confirm() and buying.stage == "confirming" then buying.stage = nil end
+    local ok, text = ns.Buyer.confirm(w.quoted)
+    if not ok and buying.stage == "confirming" then buying.stage, w.message = text and "quoted", text end
+  elseif not buying.stage and unknown and unknown.itemID == itemID and not unknown.seen then
+    unknown.seen = true
   elseif not buying.stage then
     w.message = nil
+    if unknown and unknown.itemID ~= itemID then unknown = nil end
     buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting" }
     local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit)
     if not ok then buying, w.message = {}, text end
@@ -86,23 +95,22 @@ local function buildBuy(page, width, height, redraw)
   request = redraw
   local left = math.floor(width * 0.4)
   local detail = width - left - 2 * PAD
-  local rows = math.max(3, math.floor((height - 70 - 120) / 62))
+  local rows = math.max(3, math.floor((height - 76 - 172) / (ROW_HEIGHT + 6)))
   w.buyTitle = Theme.text(page, 22, "text", left - 2 * PAD)
   w.buyTitle:SetText("What to buy now")
   Theme.place(w.buyTitle, page, PAD, 10)
   w.spend = Theme.text(page, 14, "secondary", left - 2 * PAD, true)
   Theme.place(w.spend, page, PAD, 38)
-  list = Theme.list(page, left - 2 * PAD, 56, rows, buildRow, fillRow)
+  list = Theme.list(page, left - 2 * PAD, ROW_HEIGHT, rows, buildRow, fillRow)
   Theme.place(list.frame, page, PAD, 76)
   w.skipTitle = Theme.text(page, 15, "text", left - 2 * PAD)
   w.skipTitle:SetText("Leave these today")
-  Theme.place(w.skipTitle, page, PAD, height - 108)
+  w.skipTop = 76 + rows * (ROW_HEIGHT + 6) + 22
+  w.page, w.height = page, height
+  Theme.place(w.skipTitle, page, PAD, w.skipTop)
   for i = 1, SKIPS do
-    local line = { name = Theme.text(page, 14, "secondary", math.floor((left - 2 * PAD) * 0.4) - 8),
-      reason = Theme.text(page, 14, "secondary", math.floor((left - 2 * PAD) * 0.6)) }
-    Theme.place(line.name, page, PAD, height - 108 + i * 22)
-    Theme.place(line.reason, page, PAD + math.floor((left - 2 * PAD) * 0.4), height - 108 + i * 22)
-    w.skips[i] = line
+    w.skips[i] = Theme.text(page, 14, "secondary", left - 2 * PAD, true)
+    w.skips[i]:SetMaxLines(4)
   end
 
   local panel = CreateFrame("Frame", nil, page)
@@ -154,6 +162,12 @@ local function buildBuy(page, width, height, redraw)
   w.status = Theme.text(panel, 15, "accent", detail, true)
   w.status:SetMaxLines(2)
   Theme.place(w.status, panel, 0, height - 98)
+  w.statusWidth = detail
+  w.dismiss = Theme.button(page, 90, 34, "control", "Dismiss", function()
+    unknown = nil
+    request()
+  end)
+  Theme.place(w.dismiss, page, left + PAD + detail - 90, height - 100)
   w.main = Theme.button(panel, detail - 140, 46, "accent", "", clickMain)
   Theme.place(w.main, panel, 0, height - 58)
   w.second = Theme.button(panel, 130, 46, "control", "Next item", clickSecond)
@@ -241,11 +255,14 @@ local function drawButtons(item)
   elseif stage == "waiting" then
     label, active = "Asking for a price...", false
   elseif stage == "quoted" then
+    w.quoted = buying.total
     label = "Confirm " .. ns.Format.money(buying.total)
   elseif stage == "confirming" then
     label, active = "Buying...", false
   elseif stage == "done" then
     label, active = "Bought", false
+  elseif unknown and unknown.itemID == itemID and not unknown.seen then
+    label = "I checked my mail"
   end
   if not open then label, active = "Open the auction house to buy", false end
   w.main:SetLabel(label)
@@ -275,6 +292,22 @@ local function drawDetail(P, item)
   drawButtons(item)
 end
 
+-- Stacked under the list; one that does not fit whole is left out.
+local function drawSkips(P, skips)
+  local y = w.skipTop + 22
+  w.skipTitle:SetShown(skips[1] ~= nil)
+  for i, line in ipairs(w.skips) do
+    local skip = skips[i]
+    line:SetText(skip and (Theme.name(P, skip.itemID) .. ". " .. skip.reason) or "")
+    local bottom = skip and y + line:GetStringHeight()
+    line:SetShown(bottom ~= nil and bottom <= w.height)
+    if bottom then
+      Theme.place(line, w.page, PAD, y)
+      y = bottom + 4
+    end
+  end
+end
+
 local function drawBuy()
   local P = ns.App.pricing()
   -- Farms buy nothing, so either mode gives the same list, and the panel's result is reused.
@@ -291,11 +324,11 @@ local function drawBuy()
       w.message = "Prices changed, so the purchase was cancelled."
     end
   end
-  if wantedItem then
-    for _, item in ipairs(items) do
-      if item.buy.itemID == wantedItem then list.selected = item.key end
+  if wanted then
+    for i, item in ipairs(items) do
+      if item.key == wanted then list.selected, list.offset = wanted, i - 1 end
     end
-    wantedItem = nil
+    wanted = nil
   end
   local current = list.set(items)
   if current and buying.stage and buying.key ~= current.key then reset() end
@@ -304,18 +337,15 @@ local function drawBuy()
     ns.Format.money(make) .. ", if it sells as estimated.") or "")
 
   local skips = ns.Ranker.skips(P, skipIDs(counted))
-  w.skipTitle:SetShown(skips[1] ~= nil)
-  for i, line in ipairs(w.skips) do
-    local skip = skips[i]
-    line.name:SetText(skip and Theme.name(P, skip.itemID) or "")
-    line.reason:SetText(skip and skip.reason or "")
-  end
+  drawSkips(P, skips)
 
   w.detail:SetShown(current ~= nil)
   w.none:SetShown(current == nil)
+  w.dismiss:SetShown(unknown ~= nil)
+  w.status:SetWidth(unknown and w.statusWidth - 100 or w.statusWidth)
   if current then
     drawDetail(P, current)
-    local note = w.message
+    local note = w.message or unknown and unknown.text
     local _, color = Theme.age()
     if not note and color == "above" then note = "These prices are old. Scan again before you buy." end
     w.status:SetText(note or "")
@@ -323,7 +353,8 @@ local function drawBuy()
   end
   if not P.market.lastScan then return w.none:SetText("Scan at the auction house first.") end
   local text = "Nothing is worth buying at these prices."
-  if w.message then text = w.message .. " " .. text end
+  local note = w.message or unknown and unknown.text
+  if note then text = note .. " " .. text end
   if not next(ns.App.char().recipes) then
     text = text .. " Open your profession window once so Coinwise can read your recipes."
   end
@@ -331,7 +362,7 @@ local function drawBuy()
 end
 
 local function quoteFor(itemID)
-  return buying.itemID == itemID and (buying.stage == "waiting" or buying.stage == "confirming")
+  return buying.itemID == itemID and (buying.stage == "waiting" or buying.stage == "quoted")
 end
 
 ns.Events.listen("BUY_QUOTE", function(itemID, total, ok)
@@ -355,7 +386,12 @@ end)
 
 ns.Events.listen("BUY_FAILED", function(itemID, text)
   if buying.itemID ~= itemID then return end
-  w.message, buying = text, {}
+  if buying.stage == "confirming" then
+    unknown = { itemID = itemID, text = text }
+  else
+    w.message = text
+  end
+  buying = {}
   if request then request() end
 end)
 
@@ -370,8 +406,8 @@ ns.AuctionView.addTab({
   opened = function()
     if w.current then ns.Scanner.live(w.current.buy.itemID) end
   end,
-  want = function(itemID)
-    wantedItem = itemID
+  want = function(itemID, playID)
+    wanted = playID .. ":" .. itemID
     ns.Scanner.live(itemID)
   end,
 })

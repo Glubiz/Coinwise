@@ -87,3 +87,28 @@ test("commodity comes from the item key; the stack guess is not saved", function
   eq(ns.Buyer.start(6, 1, 100), false)
   eq(ns.Scanner.live(6), false)
 end)
+
+test("a bought reagent counts as owned while it is still in the mail", function()
+  local ns, m = mock.boot()
+  m.bags[10] = 2
+  ns.Events.fire("BUY_DONE", 10, 5, 500)
+  eq(ns.App.pricing():owned(10), 7)
+  m.bags[10] = 7
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(ns.App.pricing():owned(10), 7)
+  eq(ns.App.char().bought[10], nil)
+end)
+
+test("bag changes refresh owned counts and announce it once per frame", function()
+  local ns, m = mock.boot()
+  eq(ns.App.pricing():owned(10), 0)
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(#m.messages.DATA_CHANGED, 0)
+  m.bags[10] = 3
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(ns.App.pricing():owned(10), 3)
+  m.bags[10] = 4
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(ns.App.pricing():owned(10), 4)
+  eq(#m.messages.DATA_CHANGED, 1)
+end)

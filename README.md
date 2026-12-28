@@ -21,6 +21,7 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 ## What it cannot do
 
 - It sees prices only when you scan.
+- Gear variants share one price, so crafted gear and other non-stacking goods get no auction play in version 1.
 - It does not buy, post or craft without a click, and it does not post auctions at all.
 - Every gain is an estimate. Prices move and auctions may not sell.
 - Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.

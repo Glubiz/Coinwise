@@ -81,6 +81,7 @@ local function whySkip(P, itemID)
   if P:bound(itemID) then return "Binds to you, so it cannot be resold." end
   local low = P:low(itemID)
   if not low then return "Not listed right now." end
+  if not P:commodity(itemID) then return "Gear variants share one price, so it is not flipped." end
   local usual = P:usual(itemID)
   local days = usual and usual.n or 0
   if days < ns.Deals.FLIP_DAYS then return "Only " .. days .. " days of prices. Five are needed." end
@@ -88,6 +89,7 @@ local function whySkip(P, itemID)
   if low > ns.Deals.FLIP_BELOW * usual.mid then
     return "At " .. ns.Format.money(low) .. " it is not cheap against the usual " .. ns.Format.money(usual.mid) .. "."
   end
+  if P:wanted(itemID) < 1 then return "You already have or list enough of it." end
   return "Cheap, but relisting would not earn anything after the cut and the next listing."
 end
 

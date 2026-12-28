@@ -170,3 +170,25 @@ test("neutral prices only while the auction house is open there", function()
   m.fire("AUCTION_HOUSE_CLOSED")
   eq(#m.messages.DATA_CHANGED, 2)
 end)
+
+test("your own auctions are left out of the prices and counted as mine", function()
+  local ns, m = ready()
+  m.surname = "Ntress"
+  ns.Scanner.scan()
+  deliver(m, { { 10, 5, 50, owner = "Tester Ntress" }, { 10, 2, 200 }, { 11, 3, 30, owner = "Tester" },
+    { 10, 1, 90, owner = "Other Person" } })
+  local latest = market(ns).latest
+  eq(latest[10].tiers, { { 90, 1 }, { 100, 2 } })
+  eq({ latest[10].qty, latest[10].mine }, { 3, 5 })
+  eq({ latest[11].qty, latest[11].tiers, latest[11].mine }, { 0, {}, 3 })
+  eq(market(ns).history[11], nil)
+end)
+
+test("a live price keeps your own units as mine", function()
+  local ns, m = ready()
+  m.itemInfo[10] = { name = "Herb" }
+  ns.Scanner.live(10)
+  m.search = { { unitPrice = 40, quantity = 10, numOwnerItems = 4 } }
+  m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 10)
+  eq(market(ns).latest[10].mine, 4)
+end)

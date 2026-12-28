@@ -37,9 +37,10 @@ function Buyer.start(itemID, qty, maxUnit)
   return true
 end
 
--- Call only from OnClick.
-function Buyer.confirm()
+-- Call only from OnClick. `total` is the figure the player saw on the button.
+function Buyer.confirm(total)
   if not pending or not pending.total or pending.confirming then return false end
+  if total ~= pending.total then return false, "The price changed. Check the new total, then confirm again." end
   if C_AuctionHouse.GetQuoteDurationRemaining() <= 0 then
     call("CancelCommoditiesPurchase")
     fail("The price quote ran out. Try again.")

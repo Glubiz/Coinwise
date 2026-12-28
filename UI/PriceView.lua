@@ -11,7 +11,7 @@ local LABEL = { drop = "Sudden drop", spike = "Short spike", weekly = "Weekly sw
   fall = "Falling", steady = "No clear pattern", learning = "Still learning" }
 
 local w = { days = {}, lines = {}, dots = {}, week = {} }
-local list, redraw, cache, current, plot
+local list, redraw, cache, cacheDay, current, plot
 
 -- The player's own items plus the largest markets: analysing every listing would stall the game.
 local function candidates(P)
@@ -45,7 +45,7 @@ local function analyse(P)
       local usual = ns.History.usual(series)
       if usual then
         items[#items + 1] = { key = itemID, series = series, usual = usual,
-          pattern = ns.Patterns.analyse(series, P.day) }
+          pattern = ns.Patterns.analyse(series, P.day, P:proven(itemID)) }
       end
     end
   end
@@ -69,6 +69,7 @@ end
 
 local function story(name, item)
   local p, usual = item.pattern, item.usual
+  if p.reason then return "No verdict for " .. name, p.reason end
   if p.kind == "drop" then
     return name .. " dropped " .. percent(p.strength),
       "Today's lowest price is well under the usual " .. ns.Format.money(usual.mid) .. "."
@@ -108,6 +109,7 @@ end
 local function advice(item)
   local p, usual = item.pattern, item.usual
   local money = ns.Format.money
+  if p.reason then return "Do not act on this price." end
   if p.kind == "drop" then
     return "Buy near " .. money(p.buyAt) .. ". The usual price is " .. money(p.sellAt) .. ".", { above = p.sellAt }
   end
@@ -128,7 +130,7 @@ end
 
 local function reminderLabel(itemID, reminder)
   if ns.App.db.reminders[itemID] then return "Remove reminder" end
-  if not reminder then return "Reminder needs more scans" end
+  if not reminder then return "No reminder yet" end
   if reminder.weekday then return "Remind me on " .. DAY_NAMES[reminder.weekday] end
   if reminder.below then return "Alert me at " .. ns.Format.money(reminder.below) .. " or less" end
   return "Alert me at " .. ns.Format.money(reminder.above) .. " or more"
@@ -136,7 +138,7 @@ end
 
 local function hover(index)
   if not index or not current then return w.read:SetText("Point at a day to see its price") end
-  local day = ns.App.day() - CHART_DAYS + index
+  local day = cacheDay - CHART_DAYS + index
   local value = current.series[#current.series - CHART_DAYS + index]
   local ago = CHART_DAYS - index
   local when = ago == 0 and "today" or (ago .. (ago == 1 and " day ago" or " days ago"))
@@ -247,7 +249,7 @@ local function build(page, width, height, request)
     end)
   end, function(row, item)
     row.name:SetText(Theme.name(ns.App.pricing(), item.key))
-    row.pattern:SetText(LABEL[item.pattern.kind])
+    row.pattern:SetText(item.pattern.reason and "Thin market" or LABEL[item.pattern.kind])
     row.verdict:SetText(item.pattern.verdict)
   end)
   Theme.place(list.frame, page, PAD, 76)
@@ -331,7 +333,7 @@ end
 
 local function drawWeek(item)
   local n = item.usual.n
-  local deviations = n >= NEEDED and ns.History.weekdays(item.series, ns.App.day()) or {}
+  local deviations = n >= NEEDED and ns.History.weekdays(item.series, cacheDay) or {}
   if n < NEEDED then
     w.weekTitle:SetText("Weekdays need " .. daysNeeded(n) .. ".")
   elseif item.pattern.kind == "weekly" then
@@ -358,7 +360,7 @@ end
 
 local function draw()
   local P = ns.App.pricing()
-  cache = cache or analyse(P)
+  if not cache or cacheDay ~= P.day then cache, cacheDay = analyse(P), P.day end
   current = list.set(cache)
   w.detail:SetShown(current ~= nil)
   w.none:SetShown(current == nil)

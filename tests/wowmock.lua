@@ -78,7 +78,7 @@ local function install(m)
       m.reads = m.reads + 1
       local row = m.rows[index + 1]
       if not row then return nil end
-      return row.name or "x", nil, row[2], 1, true, 1, nil, 0, 0, row[3], 0, nil, nil, nil, nil, 0, row[1],
+      return row.name or "x", nil, row[2], 1, true, 1, nil, 0, 0, row[3], 0, nil, nil, row.owner, row.owner, 0, row[1],
         row.name ~= ""
     end,
     MakeItemKey = function(itemID) return { itemID = itemID } end,
@@ -93,7 +93,10 @@ local function install(m)
     GetQuoteDurationRemaining = function() return m.quoteSeconds end,
   }
 
+  _G.C_Spell = { GetSpellInfo = function(id) return m.spells[id] end }
+
   _G.C_Item = {
+    GetItemCount = function(id) return m.bags[id] or 0 end,
     GetItemInfo = function(id)
       local item = m.itemInfo[id]
       if not item then return nil end
@@ -128,7 +131,7 @@ local function install(m)
   _G.GetCurrentRegion = function() return 3 end
   _G.GetRealmName = function() return "Realm" end
   _G.UnitFactionGroup = function() return "Horde" end
-  _G.UnitName = function(unit) if unit == "player" then return "Tester" end return m.unitName[unit] end
+  _G.UnitName = function(unit) if unit == "player" then return "Tester", m.surname end return m.unitName[unit] end
   _G.UnitGUID = function(unit) return m.unitGUID[unit] end
   _G.UnitLevel = function() return m.level end
   _G.GetMoney = function() return m.money end
@@ -184,7 +187,7 @@ function Mock.boot(opts)
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
-    guildWindow = false }
+    guildWindow = false, bags = {}, spells = {} }
   install(m)
   _G.CoinwiseDB = opts.saved
   _G.AuctionHouseFrame = nil

@@ -106,3 +106,11 @@ test("random noise is rarely called weekly", function()
     eq(found <= 10, true, "false positives at " .. amplitude .. ": " .. found .. " of 2000")
   end
 end)
+
+test("a thin market gives no buy or sell verdict", function()
+  local function dropped(i) return i == 35 and 500 or 1000 end
+  local r = ns.Patterns.analyse(series(10, dropped), DAY, false)
+  eq({ r.kind, r.verdict, r.reason }, { "learning", "Learning", "Too few are listed to trust the price." })
+  eq(ns.Patterns.analyse(series(10, dropped), DAY, true).verdict, "Buy now")
+  eq(ns.Patterns.analyse(series(10, flat), DAY, false).verdict, "Learning")
+end)

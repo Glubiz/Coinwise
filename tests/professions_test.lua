@@ -64,3 +64,22 @@ test("craft only with the right profession open", function()
   eq(m.count("CraftRecipe"), 1)
   eq(ns.Professions.craft(2, 1), false)
 end)
+
+test("the real cast time is stored", function()
+  local ns, m = mock.boot()
+  m.recipes = { [1] = recipe(true), [2] = recipe(true) }
+  m.spells[1] = { castTime = 25000 }
+  m.fire("TRADE_SKILL_SHOW")
+  eq({ ns.App.char().recipes[1].castSeconds, ns.App.char().recipes[2].castSeconds }, { 25 })
+end)
+
+test("a ready cooldown recipe is known by its ID or its Transmute name", function()
+  local ns, m = mock.boot()
+  local named = recipe(true)
+  named.schematic.name = "Transmute: Something New"
+  m.recipes = { [1] = recipe(true), [2] = named, [17187] = recipe(true), [18560] = recipe(true) }
+  m.fire("TRADE_SKILL_SHOW")
+  local recipes = ns.App.char().recipes
+  eq({ recipes[1].cooldown, recipes[2].cooldown, recipes[17187].cooldown, recipes[18560].cooldown },
+    { false, true, true, true })
+end)

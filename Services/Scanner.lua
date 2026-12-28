@@ -69,14 +69,28 @@ local function fingerprint(count)
   return table.concat(parts, "/")
 end
 
+-- The owner is named only on your own auctions, by first name or by first name and surname.
+local function own(owner)
+  if not owner then return false end
+  local name, surname = UnitName("player")
+  return owner == name or (surname ~= nil and owner == name .. " " .. surname)
+end
+
 local function readRow(index)
-  local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(index)
-  if not itemID or itemID == 0 or not count or count < 1 or not buyout or buyout < 1 then return end
+  local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID =
+    C_AuctionHouse.GetReplicateItemInfo(index)
+  if not itemID or itemID == 0 or not count or count < 1 then return end
+  local mine = own(owner)
+  if not mine and (not buyout or buyout < 1) then return end
   local entry = scan.items[itemID]
   if not entry then
     entry = { t = scan.t, qty = 0, tiers = {} }
     scan.items[itemID] = entry
     ns.Items.get(itemID)
+  end
+  if mine then
+    entry.mine = (entry.mine or 0) + count
+    return
   end
   entry.qty = entry.qty + count
   addTier(entry.tiers, math.ceil(buyout / count), count)
@@ -87,7 +101,7 @@ local function finish()
   local market = ns.DB.market(db, scan.key)
   market.latest = scan.items
   for itemID, entry in pairs(scan.items) do
-    ns.History.record(market.history, itemID, day, entry.tiers[1][1], entry.qty)
+    if entry.tiers[1] then ns.History.record(market.history, itemID, day, entry.tiers[1][1], entry.qty) end
   end
   market.lastScan = time()
   lastDone = market.lastScan
@@ -156,10 +170,11 @@ end)
 ns.Events.on("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
   if not wanted[itemID] then return end
   wanted[itemID] = nil
-  local tiers, qty = {}, 0
+  local tiers, qty, mine = {}, 0, 0
   for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) do
     local row = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     local others = row and row.quantity - row.numOwnerItems or 0
+    mine = mine + (row and row.numOwnerItems or 0)
     if others > 0 then
       addTier(tiers, row.unitPrice, others)
       qty = qty + others
@@ -168,8 +183,9 @@ ns.Events.on("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
   local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest
   if not C_AuctionHouse.HasFullCommoditySearchResults(itemID) and latest[itemID] then
     qty = math.max(qty, latest[itemID].qty)
+    mine = math.max(mine, latest[itemID].mine or 0)
   end
-  latest[itemID] = { t = time(), qty = qty, tiers = tiers }
+  latest[itemID] = { t = time(), qty = qty, tiers = tiers, mine = mine > 0 and mine or nil }
   ns.Events.fire("LIVE_PRICE", itemID)
 end)
 

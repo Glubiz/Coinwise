@@ -8,6 +8,8 @@ local NEUTRAL = { [1434] = true, [1446] = true, [1452] = true }
 local reminded = {}
 local openKey
 local planned, plannedFor
+local counts, announced = {}, nil
+local MAIL_SECONDS = 30 * 86400
 
 function App.day(t)
   t = t or time()
@@ -30,9 +32,25 @@ function App.char()
   return char
 end
 
+-- Bags, bank, reagent bank and account bank.
+local function carried(itemID)
+  return C_Item.GetItemCount(itemID, true, false, true, true)
+end
+
+-- Purchases wait in the mail, where the client does not count them.
+local function inMail(itemID)
+  local bought = App.char().bought
+  return bought and bought[itemID] and bought[itemID].qty or 0
+end
+
+local owned = setmetatable({}, { __index = function(_, itemID)
+  counts[itemID] = counts[itemID] or carried(itemID) + inMail(itemID)
+  return counts[itemID]
+end })
+
 function App.pricing()
   return ns.Pricing.new({ market = ns.DB.market(App.db, App.marketKey()), items = App.db.items,
-    day = App.day(), now = time() })
+    day = App.day(), now = time(), owned = owned })
 end
 
 function App.context(minutes)
@@ -118,6 +136,42 @@ end)
 local function forget()
   plannedFor = nil
 end
+
+-- A purchase leaves the mail count as the bags grow by it.
+local function settleMail()
+  local bought = App.char().bought or {}
+  for itemID, entry in pairs(bought) do
+    local have = carried(itemID)
+    entry.qty = entry.qty - math.max(0, have - entry.had)
+    entry.had = have
+    if entry.qty <= 0 or time() - entry.t > MAIL_SECONDS then bought[itemID] = nil end
+  end
+end
+
+ns.Events.listen("BUY_DONE", function(itemID, qty)
+  local char = App.char()
+  char.bought = char.bought or {}
+  local entry = char.bought[itemID] or { qty = 0, had = carried(itemID) }
+  entry.qty, entry.t = entry.qty + qty, time()
+  char.bought[itemID] = entry
+  counts[itemID] = nil
+  forget()
+end)
+
+ns.Events.on("BAG_UPDATE_DELAYED", function()
+  settleMail()
+  local changed = false
+  for itemID, count in pairs(counts) do
+    if carried(itemID) + inMail(itemID) ~= count then changed = true end
+  end
+  if not changed then return end
+  counts = {}
+  forget()
+  if announced == GetTime() then return end
+  announced = GetTime()
+  ns.Events.fire("DATA_CHANGED")
+end)
+
 ns.Events.listen("DATA_CHANGED", forget)
 ns.Events.listen("LIVE_PRICE", forget)
 

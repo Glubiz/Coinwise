@@ -11,7 +11,7 @@ local function crafting(spec)
   local w = h.world()
   w.put(100, { tiers = { { 9500, spec.listed or 500 } }, days = 6, sold = spec.sold })
   w.put(200, { tiers = { { 5500, 40 }, { 20000, 100 } } })
-  return w, recipe(1, 100, { { 200, 1 } })
+  return w, recipe(1, 100, { { 200, 1 } }, { castSeconds = 3 })
 end
 
 local function total(sum)
@@ -75,7 +75,7 @@ test("craft to vendor only when the vendor pays more than the materials", functi
   local r = recipe(1, 100, { { 200, 1 } })
   local p = w.ns.Deals.craftVendor(w.P, r)
   eq({ p.qty, p.gain, p.confidence, p.low == p.high }, { 5, 5000, "vendor", true })
-  eq(p.sure, "Certain. Vendors always pay this.")
+  eq(p.sure, "Certain sale: vendors always pay this. The material listings may be gone.")
   w.items[100].vendor = 2000
   eq(w.ns.Deals.craftVendor(w.P, r), nil)
   w.items[100].vendor = nil
@@ -132,4 +132,85 @@ test("vendor flip buys only below the vendor price", function()
   eq(w.ns.Deals.vendorFlip(w.P, 1), nil)
   w.items[1].vendor = nil
   eq(w.ns.Deals.vendorFlip(w.P, 1), nil)
+end)
+
+local function twoReagents()
+  local w = h.world()
+  w.put(100, { tiers = { { 9500, 100 } }, days = 6 })
+  w.put(200, { tiers = { { 1000, 10 }, { 20000, 100 } }, usual = 2000, days = 6 })
+  w.put(300, { tiers = { { 1000, 10 }, { 20000, 100 } }, usual = 2000, days = 6 })
+  return w, recipe(1, 100, { { 200, 1 }, { 300, 1 } })
+end
+
+local function pricingWith(w, owned)
+  return w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, owned = owned })
+end
+
+test("after buying reagent A the plan keeps its size and only asks for B", function()
+  local w, r = twoReagents()
+  local before = w.ns.Deals.craft(w.P, r)
+  eq({ before.qty, #before.buys }, { 10, 2 })
+  table.remove(w.market.latest[200].tiers, 1)
+  local P = pricingWith(w, { [200] = 10 })
+  local p = w.ns.Deals.craft(P, r)
+  eq({ p.qty, #p.buys, p.buys[1].itemID, p.buys[1].qty }, { 10, 1, 300, 10 })
+  eq(total(p.sum), p.gain)
+  local kept = P:net(200, P:sell(200), 10)
+  eq(kept > 0, true)
+  eq(p.gain, P:net(100, P:sell(100), 10) - 10000 - kept)
+end)
+
+test("owned reagents that have no price still cost something", function()
+  local w = crafting({ sold = 400 })
+  w.market.latest[200], w.market.history[200] = nil, nil
+  local basket = w.ns.Deals.shop(pricingWith(w, { [200] = 5 }), { [200] = 5 })
+  eq({ basket.cost > 0, #basket.buys }, { true, 0 })
+end)
+
+test("goods already held or listed count against demand for crafts", function()
+  local w, r = crafting({ listed = 100 })
+  eq(w.ns.Deals.craft(pricingWith(w, { [100] = 4 }), r).qty, 6)
+  w.market.latest[100].mine = 10
+  eq(w.ns.Deals.craft(w.P, r), nil)
+end)
+
+test("a flip bought up to demand is not suggested again", function()
+  local w = h.world()
+  w.put(1, { tiers = { { 500, 10 }, { 1000, 90 } }, usual = 1000, days = 6 })
+  eq(w.ns.Deals.flip(w.P, 1).qty, 10)
+  eq(w.ns.Deals.flip(pricingWith(w, { [1] = 10 }), 1), nil)
+  w.market.latest[1].mine = 10
+  eq(w.ns.Deals.flip(w.P, 1), nil)
+end)
+
+test("a recipe with no stored cast time is taken to need 10 seconds", function()
+  local w, r = crafting({ sold = 400 })
+  r.castSeconds = nil
+  eq(w.ns.Deals.craft(w.P, r, { seconds = 160 }).qty, 10)
+  eq(w.ns.Deals.craft(w.P, r).seconds, 460)
+end)
+
+test("a vendor flip is not certain: the listings may be gone", function()
+  local w = h.world()
+  w.put(1, { vendor = 100, tiers = { { 60, 2 } } })
+  local p = w.ns.Deals.vendorFlip(w.P, 1)
+  eq(p.sure, "The vendor price is fixed. The listings may be gone.")
+  eq({ p.confidence ~= "vendor", p.low < p.gph, p.high > p.gph }, { true, true, true })
+end)
+
+test("gear gets no flip and no auction sale price", function()
+  local function market(kind)
+    local w = h.world()
+    w.put(1, { tiers = { { 500, 4 }, { 1000, 100 } }, usual = 1000, days = 6, stack = kind.stack,
+      commodity = kind.commodity })
+    return w
+  end
+  for _, kind in ipairs({ { commodity = false, stack = 20 }, { stack = 1 } }) do
+    local w = market(kind)
+    eq({ w.ns.Deals.flip(w.P, 1), w.P:sell(1) }, {})
+  end
+  for _, kind in ipairs({ { commodity = true, stack = 1 }, { stack = 20 } }) do
+    local w = market(kind)
+    eq({ w.ns.Deals.flip(w.P, 1) ~= nil, w.P:sell(1) }, { true, 500 })
+  end
 end)

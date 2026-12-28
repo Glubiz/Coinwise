@@ -42,10 +42,10 @@ end
 local function row(first, second)
   local frame = CreateFrame("Frame", nil, window)
   local used = (first and first[2] + 8 or 0) + (second and second[2] + 8 or 0)
-  frame.title = Theme.text(frame, 16, "text", CONTENT - used)
+  frame.title = Theme.text(frame, 16, "text", CONTENT - used, true)
+  frame.title:SetMaxLines(2)
   Theme.place(frame.title, frame, 0, 6)
   frame.detail = Theme.text(frame, 14, "secondary", CONTENT - used, true)
-  Theme.place(frame.detail, frame, 0, 26)
   local x = CONTENT
   for _, spec in ipairs({ second or false, first or false }) do
     if spec then
@@ -59,8 +59,11 @@ local function row(first, second)
   return frame
 end
 
+-- Puts the detail under a title of one or two lines and returns the height both need.
 local function rowHeight(frame)
-  return math.max(50, 30 + frame.detail:GetStringHeight())
+  local top = 8 + frame.title:GetStringHeight()
+  Theme.place(frame.detail, frame, 0, top)
+  return math.max(50, top + 4 + frame.detail:GetStringHeight())
 end
 
 local function build()
@@ -93,10 +96,10 @@ local function build()
   w.nextTitle = Theme.text(window, 14, "secondary", CONTENT)
   for i = 1, NEXT do
     local line = CreateFrame("Frame", nil, window)
-    line.title = Theme.text(line, 16, "text", CONTENT - 110)
+    line.title = Theme.text(line, 16, "text", CONTENT - 110, true)
+    line.title:SetMaxLines(2)
     Theme.place(line.title, line, 0, 6)
     line.detail = Theme.text(line, 14, "secondary", CONTENT - 110)
-    Theme.place(line.detail, line, 0, 26)
     line.gain = Theme.text(line, 18, "text", 100, false, "RIGHT")
     Theme.place(line.gain, line, CONTENT - 100, 14)
     w.next[i] = line
@@ -194,7 +197,7 @@ local function steps(P, play)
     if #play.buys > 1 then detail = detail .. " and " .. (#play.buys - 1) .. " more" end
     detail = detail .. ", about " .. ns.Format.money(cost)
     if ns.Scanner.isOpen() then
-      step(n, "Buy", detail, "Show", function() ns.AuctionView.show(first.itemID) end)
+      step(n, "Buy", detail, "Show", function() ns.AuctionView.show(first.itemID, play.id) end)
     else
       step(n, "Buy", detail .. ". Open the auction house to buy.")
     end
@@ -250,8 +253,9 @@ local function town(P, result)
     local sale = toVendor(play) and "vendor price" or "auction sale"
     line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. sale)
     line.gain:SetText(Theme.gain(play.gain))
-    line:SetSize(CONTENT, 46)
-    put(line, 46)
+    local height = rowHeight(line)
+    line:SetSize(CONTENT, height)
+    put(line, height)
   end
 end
 

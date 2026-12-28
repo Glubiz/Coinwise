@@ -91,15 +91,15 @@ local function source(a, itemID, unit)
     return { gain = play.gain, unit = "for " .. play.qty, play = play, how = "You know how to make it." }
   end
   local net = a.P:net(itemID, unit, 1)
-  local demand = math.floor(a.P:demand(itemID))
+  local demand = math.floor(a.P:wanted(itemID))
   local item, seller = a.offers[itemID], a.sellers[itemID]
-  if item and net > item.price then
+  if item and net > item.price and demand > 0 then
     local qty = item.stock and math.min(demand, item.stock) or demand
     return { gain = net - item.price, unit = "each", score = (net - item.price) * qty, place = place(seller),
       how = (seller.name or "A vendor") .. " sells it." }
   end
   local mob = a.droppedBy[itemID]
-  if mob then
+  if mob and demand > 0 then
     return { gain = net, unit = "each", score = net * demand, place = place(mob),
       how = "You have looted it from " .. named(mob) .. "." }
   end
@@ -177,7 +177,7 @@ local function chain(a, recipe)
   for _, reagent in ipairs(recipe.reagents) do anyMakeable = anyMakeable or makeable(a, recipe, reagent[1]) ~= nil end
   if not anyMakeable then return end
 
-  local limit = math.min(ns.Deals.MAX_CRAFTS, math.floor(a.P:demand(recipe.itemID) / yield))
+  local limit = math.min(ns.Deals.MAX_CRAFTS, math.floor(a.P:wanted(recipe.itemID) / yield))
   local crafts, cost, worth, made = 0, 0, 0, nil
   while crafts < limit do
     local basket, parts = chainBasket(a, recipe, crafts + 1)
@@ -205,7 +205,7 @@ local function merchantFind(a, itemID)
   local unit = item and price(a.P, itemID)
   if not unit then return end
 
-  local qty = math.floor(a.P:demand(itemID))
+  local qty = math.floor(a.P:wanted(itemID))
   if item.stock then qty = math.min(qty, item.stock) end
   if qty < 1 then return end
   local gain = a.P:net(itemID, unit, qty) - item.price * qty

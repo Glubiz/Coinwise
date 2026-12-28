@@ -67,7 +67,8 @@ function h.world()
   w.P = w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW })
 
   function w.put(id, spec)
-    w.items[id] = { name = spec.name or ("Thing " .. id), vendor = spec.vendor, bind = spec.bind }
+    w.items[id] = { name = spec.name or ("Thing " .. id), vendor = spec.vendor, bind = spec.bind, stack = spec.stack,
+      commodity = spec.commodity }
     if spec.tiers then
       local qty = 0
       for _, tier in ipairs(spec.tiers) do qty = qty + tier[2] end

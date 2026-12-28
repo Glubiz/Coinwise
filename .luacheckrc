@@ -5,7 +5,8 @@ ignore = { "21./_.*" }
 globals = { "CoinwiseDB", "SlashCmdList", "SLASH_COINWISE1", "SLASH_COINWISE2", "StaticPopupDialogs" }
 
 read_globals = {
-  "AuctionHouseFrame", "C_AuctionHouse", "C_Item", "C_Map", "C_MerchantFrame", "C_TradeSkillUI", "CreateFrame",
+  "AuctionHouseFrame", "C_AuctionHouse", "C_Item", "C_Map", "C_MerchantFrame", "C_Spell", "C_TradeSkillUI",
+  "CreateFrame",
   "date", "debugprofilestop", "Enum", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxNumItems",
   "GetCurrentRegion", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMerchantItemID",
   "GetMerchantNumItems", "GetMoney", "GetNumLootItems", "GetProfessionInfo", "GetProfessions", "GetRealmName",

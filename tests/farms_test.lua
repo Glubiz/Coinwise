@@ -4,8 +4,9 @@ local ns = h.load({ "Core/Farms.lua", "Core/Session.lua" })
 local Farms, Session = ns.Farms, ns.Session
 
 -- Net is the price itself, so the worked numbers stay readable.
-local function pricing(sell, vendor)
+local function pricing(sell, vendor, demand)
   local P = {}
+  function P.demand(_, id) return (demand or {})[id] or math.huge end
   function P.sell(_, id) return sell[id] end
   function P.vendor(_, id) return (vendor or {})[id] end
   function P.net(_, _, unit, qty) return unit * qty end
@@ -25,42 +26,42 @@ end
 test("9 min 59 s is not measured, 10 min is", function()
   local P = pricing({ [1] = 100 })
   eq(Farms.estimate(P, farm, own(599, { [1] = 90 }), here), nil)
-  eq(Farms.estimate(P, farm, own(600, { [1] = 90 }), here).gph, 36000)
+  eq(Farms.estimate(P, farm, own(600, { [1] = 90 }), here).gph, 49500)
   eq(Farms.estimate(P, farm, nil, here), nil)
 end)
 
-test("gph is loot plus money over measured time plus travel", function()
+test("measured loot fills the session minus the trip, and gph counts the trip", function()
   local P = pricing({ [1] = 100 })
-  -- (30 * 100 + 600) copper over 900 s + 300 s travel
+  -- (30 * 100 + 600) copper over 900 s, farmed for 3600 - 300 s
   local play = Farms.estimate(P, farm, own(900, { [1] = 30 }, { money = 600 }), here)
-  eq(play.gph, 10800)
-  eq(play.gain, 10800)
+  eq(play.gph, 13200)
+  eq(play.gain, 13200)
   eq(play.seconds, 3600)
-  eq({ play.low, play.high }, { 7560, 14040 })
+  eq({ play.low, play.high }, { 9240, 17160 })
   eq(play.confidence, "some")
-  eq(play.sum, { { label = "item 1", copper = 9000 }, { label = "Coin", copper = 1800 } })
-  -- another zone: 3600 copper over 900 + 720 s
-  eq(Farms.estimate(P, farm, own(900, { [1] = 30 }, { money = 600 }), { zone = "There", minutes = 60 }).gph, 8000)
+  eq(play.sum, { { label = "item 1", copper = 11000 }, { label = "Coin", copper = 2200 } })
+  -- another zone: 3600 - 720 s of farming
+  eq(Farms.estimate(P, farm, own(900, { [1] = 30 }, { money = 600 }), { zone = "There", minutes = 60 }).gph, 11520)
 end)
 
 test("three runs narrow the range", function()
   local play = Farms.estimate(pricing({ [1] = 100 }), farm, own(900, { [1] = 36 }, { runs = 3 }), here)
-  eq({ play.gph, play.low, play.high, play.confidence }, { 10800, 9180, 12420, "own" })
+  eq({ play.gph, play.low, play.high, play.confidence }, { 13200, 11220, 15180, "own" })
 end)
 
 test("valuable loot seen under three times is rare and left out", function()
   local P = pricing({ [1] = 100, [2] = 20000, [3] = 10000 })
   local play = Farms.estimate(P, farm, own(900, { [1] = 36, [2] = 2 }), here)
-  eq(play.gph, 10800)
+  eq(play.gph, 13200)
   eq(play.rare, { { itemID = 2, seen = 2, value = 20000 } })
-  eq(Farms.estimate(P, farm, own(900, { [2] = 3 }), here).gph, 180000)
+  eq(Farms.estimate(P, farm, own(900, { [2] = 3 }), here).gph, 220000)
   -- exactly 1g is not rare
-  eq(Farms.estimate(P, farm, own(900, { [3] = 1 }), here).gph, 30000)
+  eq(Farms.estimate(P, farm, own(900, { [3] = 1 }), here).gph, 36666)
 end)
 
 test("unpriced or bound items are worth the vendor price", function()
   local play = Farms.estimate(pricing({}, { [1] = 50 }), farm, own(900, { [1] = 24 }), here)
-  eq(play.gph, 3600)
+  eq(play.gph, 4400)
 end)
 
 test("no known prices gives no play", function()
@@ -114,5 +115,18 @@ test("later runs at the same place merge and become measured", function()
   end
   local f = Farms.custom(place, here)
   eq(stored[f.key], { runs = 2, seconds = 600, kills = 0, money = 0, loot = { [1] = 24 } })
-  eq(Farms.estimate(P, f, stored[f.key], here).gph, 9600)
+  eq(Farms.estimate(P, f, stored[f.key], here).gph, 13200)
+end)
+
+test("loot beyond demand is worth the vendor price", function()
+  -- 3300 s of farming from 900 s measured is 110 units of item 1; only 10 of them sell at auction.
+  local P = pricing({ [1] = 100 }, { [1] = 5 }, { [1] = 10 })
+  local play = Farms.estimate(P, farm, own(900, { [1] = 30 }), here)
+  eq({ play.gain, play.sum[1].copper }, { 1500, 1500 })
+end)
+
+test("no farm play when the trip leaves under 10 minutes", function()
+  local P = pricing({ [1] = 100 })
+  eq(Farms.estimate(P, farm, own(900, { [1] = 30 }), { zone = "Here", minutes = 14 }), nil)
+  eq(Farms.estimate(P, farm, own(900, { [1] = 30 }), { zone = "Here", minutes = 15 }).gain, 2000)
 end)

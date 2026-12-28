@@ -16,7 +16,7 @@ local BOUND = { [1] = true, [4] = true }
 
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
-    usuals = {} }, Pricing)
+    stock = context.owned or {}, usuals = {} }, Pricing)
 end
 
 function Pricing:usual(id)
@@ -67,8 +67,16 @@ function Pricing:proven(id)
   return ns.Stats.median(ns.History.values(history, id, first, self.day, "qty")) >= MARKET_QTY
 end
 
+-- Gear variants share one item ID, so their listings do not make one price.
+function Pricing:commodity(id)
+  local item = self.items[id]
+  if not item then return true end
+  if item.commodity ~= nil then return item.commodity end
+  return item.stack ~= 1
+end
+
 function Pricing:sell(id)
-  if self:bound(id) then return nil end
+  if self:bound(id) or not self:commodity(id) then return nil end
   local low = self:low(id)
   if not low or not self:proven(id) then return nil end
   local usual = self:usual(id)
@@ -112,4 +120,29 @@ function Pricing:net(id, unit, qty)
   local vendor = (self:vendor(id) or 0) * qty
   local deposit = math.max(1, vendor * DEPOSIT)
   return math.floor(unit * qty * (1 - Pricing.CUT) * chance + (vendor - deposit) * (1 - chance))
+end
+
+function Pricing:owned(id)
+  return self.stock[id] or 0
+end
+
+-- Units a day you can still add, after what you already hold or have listed.
+function Pricing:wanted(id)
+  local latest = self.market.latest[id]
+  return math.max(0, self:demand(id) - self:owned(id) - (latest and latest.mine or 0))
+end
+
+-- What using your own units gives up: the sale they would have made, and never nothing.
+function Pricing:ownedValue(id, qty)
+  local vendor = (self:vendor(id) or 0) * qty
+  local unit = self:sell(id) or self:low(id)
+  if not unit then
+    local usual = self:usual(id)
+    unit = usual and usual.mid
+  end
+  local value = vendor
+  if unit and not self:bound(id) then value = math.max(value, self:net(id, unit, qty)) end
+  local shop = ns.VendorGoods and ns.VendorGoods[id]
+  if shop then value = math.min(value, shop * qty) end
+  return math.max(value, qty)
 end

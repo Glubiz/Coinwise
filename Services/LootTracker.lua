@@ -7,7 +7,7 @@ local COIN_GRACE = 1.5
 local money, lootClosedAt = nil, nil
 local lootOpen, atCounter = false, {}
 -- Source GUIDs stay in memory only: they are obfuscated per session.
--- seen[corpse] holds the items counted but not yet taken, so a reopened window adds nothing and skinning does.
+-- seen[corpse][item] is how many were counted but not yet taken, so a reopened window adds nothing and skinning does.
 local seen, seenNodes, slotted = {}, {}, {}
 -- Slots the client names no source for, counted only once they are actually taken.
 local unsourced = {}
@@ -97,7 +97,7 @@ end
 local function readLoot()
   local inInstance = IsInInstance()
   local session = Tracker.session
-  local corpses, sources, added, fresh = {}, {}, {}, {}
+  local corpses, sources, added, fresh, unmatched = {}, {}, {}, {}, {}
 
   for slot = 1, GetNumLootItems() do
     local isCoin = select(10, GetLootSlotInfo(slot))
@@ -108,7 +108,15 @@ local function readLoot()
     for _, source in ipairs(found) do
       local node = source.kind == "GameObject"
       local left = seen[source.guid]
-      local counted = (node and seenNodes[source.guid]) or (left and (not itemID or left[itemID]))
+      local qty = source.qty
+      -- What was counted before is matched against this window's slots first.
+      if left and itemID and not node then
+        local key = source.guid .. ":" .. itemID
+        unmatched[key] = unmatched[key] or left[itemID] or 0
+        local matched = math.min(qty, unmatched[key])
+        unmatched[key], qty = unmatched[key] - matched, qty - matched
+      end
+      local counted = (node and seenNodes[source.guid]) or (left and (not itemID or qty == 0))
       if not counted then
         sources[source.guid] = source
         if not left then fresh[source.guid] = true end
@@ -121,12 +129,12 @@ local function readLoot()
           end
         end
         local entry = corpses[source.guid]
-        if entry and isCoin then entry.money = entry.money + source.qty end
+        if entry and isCoin then entry.money = entry.money + qty end
         if itemID then
           added[source.guid] = added[source.guid] or {}
-          added[source.guid][itemID] = true
-          if entry then entry.loot[itemID] = (entry.loot[itemID] or 0) + source.qty end
-          if session then session:loot(itemID, source.qty) end
+          added[source.guid][itemID] = (added[source.guid][itemID] or 0) + qty
+          if entry then entry.loot[itemID] = (entry.loot[itemID] or 0) + qty end
+          if session then session:loot(itemID, qty) end
         end
       end
     end
@@ -138,7 +146,7 @@ local function readLoot()
       seenNodes[guid] = true
     else
       seen[guid] = seen[guid] or {}
-      for itemID in pairs(added[guid] or {}) do seen[guid][itemID] = true end
+      for itemID, n in pairs(added[guid] or {}) do seen[guid][itemID] = (seen[guid][itemID] or 0) + n end
     end
     -- Session counts each key once, so a node hit again is still one.
     if session and fresh[guid] then session:kill(guid) end
@@ -160,7 +168,8 @@ ns.Events.on("LOOT_SLOT_CLEARED", function(slot)
   local cleared = slotted[slot]
   if cleared and cleared.itemID then
     for _, source in ipairs(cleared.sources) do
-      if seen[source.guid] then seen[source.guid][cleared.itemID] = nil end
+      local left = seen[source.guid]
+      if left then left[cleared.itemID] = math.max(0, (left[cleared.itemID] or 0) - source.qty) end
     end
   end
   local taken, session = unsourced[slot], Tracker.session

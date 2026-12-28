@@ -4,6 +4,7 @@ local Farms = {}
 ns.Farms = Farms
 
 local MEASURED_SECONDS = 600
+local FARMING_SECONDS = 600
 local RARE_VALUE, RARE_SEEN = 10000, 3
 local SAME_ZONE_TRAVEL, OTHER_ZONE_TRAVEL = 300, 720
 local GATHERING = { herb = "Herbalism", mine = "Mining" }
@@ -25,21 +26,26 @@ function Farms.estimate(P, farm, own, ctx)
   if not measured(own) then return nil end
   local travel = farm.zone == ctx.zone and SAME_ZONE_TRAVEL or OTHER_ZONE_TRAVEL
   local seconds = (ctx.minutes or 60) * 60
-  if seconds <= travel then return nil end
+  local farming = seconds - travel
+  if farming < FARMING_SECONDS then return nil end
 
-  local drops, rare, total = {}, {}, own.money
+  -- Measured loot is scaled to the farming left after the trip.
+  local scale = farming / own.seconds
+  local coin = own.money * scale
+  local drops, rare, total = {}, {}, coin
   for itemID, n in pairs(own.loot) do
     local value = Farms.value(P, itemID)
     if value > RARE_VALUE and n < RARE_SEEN then
       rare[#rare + 1] = { itemID = itemID, seen = n, value = value }
     elseif value > 0 then
-      drops[#drops + 1] = { itemID = itemID, n = n, copper = n * value }
-      total = total + n * value
+      local units = n * scale
+      local sold = math.min(units, P:demand(itemID))
+      local copper = sold * value + (units - sold) * (P:vendor(itemID) or 0)
+      drops[#drops + 1] = { itemID = itemID, units = units, copper = copper }
+      total = total + copper
     end
   end
-  -- Stored totals are scaled from measured time plus travel to the session length.
-  local scale = seconds / (own.seconds + travel)
-  local gain = math.floor(total * scale)
+  local gain = math.floor(total)
   if gain <= 0 then return nil end
 
   table.sort(drops, function(a, b)
@@ -54,23 +60,23 @@ function Farms.estimate(P, farm, own, ctx)
   local sum, rest = {}, 0
   for i, drop in ipairs(drops) do
     if i <= 3 then
-      sum[i] = { label = P:name(drop.itemID), copper = math.floor(drop.copper * scale) }
+      sum[i] = { label = P:name(drop.itemID), copper = math.floor(drop.copper) }
     else
       rest = rest + drop.copper
     end
   end
-  if rest > 0 then sum[#sum + 1] = { label = "Other drops", copper = math.floor(rest * scale) } end
-  if own.money > 0 then sum[#sum + 1] = { label = "Coin", copper = math.floor(own.money * scale) } end
+  if rest > 0 then sum[#sum + 1] = { label = "Other drops", copper = math.floor(rest) } end
+  if own.money > 0 then sum[#sum + 1] = { label = "Coin", copper = math.floor(coin) } end
 
   local top = drops[1]
-  local gph = math.floor(total * 3600 / (own.seconds + travel))
+  local gph = math.floor(gain * 3600 / seconds)
   local confidence, spread, lead = "some", 0.3, "Less sure."
   if own.runs >= 3 then confidence, spread, lead = "own", 0.15, "Fairly sure." end
   local reason = ("Measured over %d min of your own farming, plus %d min of travel."):format(own.seconds / 60, travel / 60)
   if top then reason = reason .. " Most of the value is " .. P:name(top.itemID) .. "." end
 
   return { id = "farm:" .. farm.key, kind = farm.kind, title = VERB[farm.kind] .. " " .. farm.name .. " in " .. farm.zone,
-    reason = reason, itemID = top and top.itemID, qty = top and math.floor(top.n * scale), gain = gain, seconds = seconds,
+    reason = reason, itemID = top and top.itemID, qty = top and math.floor(top.units), gain = gain, seconds = seconds,
     gph = gph, low = math.floor(gph * (1 - spread) + 0.5), high = math.floor(gph * (1 + spread) + 0.5), confidence = confidence,
     sure = lead .. " Based on " .. own.runs .. (own.runs == 1 and " run" or " runs") .. " of your own here.",
     town = false, farm = farm, buys = {}, sum = sum, rare = rare }

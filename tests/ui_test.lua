@@ -280,6 +280,7 @@ local function everyView(m, label)
   m.wait()
 end
 
+-- Starts the selected purchase and answers it with `factor` times the limit. Returns the order and total.
 local function quote(ns, m, factor)
   click(auction(), "Buy %d+ for")
   local call = m.calls[#m.calls]
@@ -291,6 +292,27 @@ local function quote(ns, m, factor)
   local total = math.floor(buy.maxUnit * buy.qty * factor)
   m.fire("COMMODITY_PRICE_UPDATED", math.floor(total / buy.qty), total)
   m.wait()
+  return buy, total
+end
+
+local function price(ns, m, buy, factor)
+  local total = math.floor(buy.maxUnit * buy.qty * factor)
+  m.fire("COMMODITY_PRICE_UPDATED", math.floor(total / buy.qty), total)
+  return "Confirm " .. ns.Format.money(total), total
+end
+
+local function rows(window)
+  local found = {}
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and r.item and within(r, window) and visible(r) then found[#found + 1] = r end
+  end
+  return found
+end
+
+-- True when the client would show the whole string.
+local function whole(s)
+  local lines = math.ceil(#s.text * s.size * CHAR / s.w)
+  return lines <= (s.wrap and (s.maxLines or lines) or 1)
 end
 
 test("empty views say what to do", function()
@@ -331,12 +353,9 @@ test("every price item and discovery fits when selected", function()
   for _, tab in ipairs({ "Price timing", "Discoveries" }) do
     click(auction(), tab)
     m.wait()
-    local rows = {}
-    for _, r in ipairs(regions) do
-      if r.kind == "Button" and r.item and within(r, auction()) and visible(r) then rows[#rows + 1] = r end
-    end
-    assert(#rows > 0, tab .. " has no rows")
-    for _, row in ipairs(rows) do
+    local shown = rows(auction())
+    assert(#shown > 0, tab .. " has no rows")
+    for _, row in ipairs(shown) do
       row.scripts.OnClick(row)
       m.wait()
       layout(auction(), tab .. " row")
@@ -364,19 +383,34 @@ test("beside a wide auction frame the view narrows and still fits", function()
   everyView(m, "narrow")
 end)
 
-test("the panel's Show button opens the auction view on that item", function()
+test("Show selects the item of the play it was pressed on, also when plays share it", function()
   local ns, m = boot()
   fill(ns, m)
+  -- A second recipe on the same reagent, ranked below the first.
+  ns.App.char().recipes[102] = { id = 102, name = "Other", profession = "Alchemy", itemID = 6, min = 1, max = 1,
+    reagents = { { 2, 1 } } }
   open(ns, m)
+  local result = ns.App.plays("town")
+  local shared = {}
+  for _, buy in ipairs(ns.Ranker.buys(result)) do
+    if buy.itemID == 2 and buy.play.kind ~= "cooldown" then shared[#shared + 1] = buy end
+  end
+  assert(#shared > 1, "two plays share the reagent")
+  local target = shared[#shared]
   click(auction(), "Price timing")
   click(auction(), "X")
   m.advance(5)
-  local before = m.count("SendSearchQuery")
-  click(panel(), "Show")
+  ns.AuctionView.show(target.itemID, target.play.id)
   m.wait()
   eq(auction():IsShown(), true)
-  has(auction(), "What to buy now")
-  eq(m.count("SendSearchQuery"), before + 1)
+  has(auction(), target.play.reason)
+  assert(button(auction(), "Buy " .. target.qty .. " for"), "quantity of that play")
+
+  local top = ns.App.plays().ranked[1]
+  click(panel(), "Show")
+  m.wait()
+  has(auction(), ns.App.db.items[top.buys[1].itemID].name .. " x " .. top.buys[1].qty)
+  has(auction(), top.reason)
 end)
 
 test("a confirmed purchase is still reported after the view is closed", function()
@@ -450,14 +484,89 @@ test("buying takes two clicks", function()
   local ns, m = boot()
   fill(ns, m)
   open(ns, m)
-  quote(ns, m, 0.9)
+  local _, total = quote(ns, m, 0.9)
   eq(m.count("ConfirmCommoditiesPurchase"), 0, "one click buys nothing")
+  assert(button(auction(), "Confirm " .. ns.Format.money(total) .. "$"), "button shows the quoted total")
   layout(auction(), "quoted")
   click(auction(), "Confirm ")
   eq(m.count("ConfirmCommoditiesPurchase"), 1)
   m.fire("COMMODITY_PURCHASE_SUCCEEDED")
   m.wait()
   has(auction(), "arrives by mail")
+end)
+
+test("a new price while quoted is shown before it can be confirmed", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  local buy = quote(ns, m, 0.8)
+  local label = price(ns, m, buy, 0.99)
+  -- Clicked before the redraw: the button still shows the old total.
+  click(auction(), "Confirm ")
+  eq(m.count("ConfirmCommoditiesPurchase"), 0, "old label buys nothing")
+  m.wait()
+  has(auction(), "The price changed.")
+  assert(button(auction(), label .. "$"), "new total on the button")
+  click(auction(), "Confirm ")
+  eq(m.count("ConfirmCommoditiesPurchase"), 1)
+end)
+
+test("a new price above the limit while quoted refuses", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  local buy = quote(ns, m, 0.8)
+  price(ns, m, buy, 2)
+  m.wait()
+  has(auction(), "Refused.")
+  eq(button(auction(), "Confirm "), nil)
+end)
+
+local function closedWhileBuying(ns, m)
+  fill(ns, m)
+  open(ns, m)
+  local buy = quote(ns, m, 0.9)
+  click(auction(), "Confirm ")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.wait()
+  m.openAH()
+  return buy
+end
+
+test("check your mail stays after the auction house closed during a purchase", function()
+  local ns, m = boot()
+  closedWhileBuying(ns, m)
+  has(auction(), "Check your mail")
+  layout(auction(), "unknown purchase")
+  click(auction(), "I checked my mail")
+  m.wait()
+  eq(m.count("StartCommoditiesPurchase"), 1, "the first click only acknowledges")
+  has(auction(), "Check your mail")
+  click(auction(), "Buy %d+ for")
+  eq(m.count("StartCommoditiesPurchase"), 2)
+end)
+
+test("the mail notice ends when dismissed or another item is bought", function()
+  local ns, m = boot()
+  closedWhileBuying(ns, m)
+  click(auction(), "Dismiss")
+  m.wait()
+  eq(allText(auction()):find("Check your mail", 1, true), nil)
+  assert(button(auction(), "Buy %d+ for"))
+
+  ns, m = boot()
+  local first = closedWhileBuying(ns, m)
+  for _, row in ipairs(rows(auction())) do
+    if row.item.buy.itemID ~= first.itemID then
+      row.scripts.OnClick(row)
+      break
+    end
+  end
+  m.wait()
+  has(auction(), "Check your mail")
+  click(auction(), "Buy %d+ for")
+  m.wait()
+  eq(allText(auction()):find("Check your mail", 1, true), nil)
 end)
 
 test("a refused quote cannot be confirmed", function()
@@ -472,18 +581,25 @@ test("a refused quote cannot be confirmed", function()
   layout(auction(), "refused")
 end)
 
-test("selecting an item asks for its live price and drops a waiting quote", function()
+test("selecting another item cancels a waiting quote and asks for the live price", function()
   local ns, m = boot()
   fill(ns, m)
   open(ns, m)
-  quote(ns, m, 0.9)
+  local buy = quote(ns, m, 0.9)
   local before = m.count("SendSearchQuery")
   m.advance(5)
-  click(auction(), "Cancel")
+  local other
+  for _, row in ipairs(rows(auction())) do
+    if row.item.buy.itemID ~= buy.itemID then other = row break end
+  end
+  local itemID = other.item.buy.itemID
+  other.scripts.OnClick(other)
   m.wait()
   eq(m.count("CancelCommoditiesPurchase"), 1)
-  click(auction(), "Next item")
   eq(m.count("SendSearchQuery"), before + 1)
+  eq(m.calls[#m.calls], { "SendSearchQuery", itemID })
+  eq(button(auction(), "Confirm "), nil)
+  assert(button(auction(), "Buy " .. other.item.buy.qty .. " for"))
 end)
 
 test("an item sold one auction at a time is shown in the auction house", function()
@@ -658,6 +774,129 @@ test("one change plans once for both windows, and hidden windows plan nothing", 
   ns.Events.fire("DATA_CHANGED")
   m.wait(60)
   eq({ plans, finds }, { 0, 0 })
+end)
+
+test("late item names redraw at most once a second, and only for names on screen", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.App.char().recipes[100].reagents = { { 999, 1 }, { 2, 1 } }
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[999] = { t = m.now, qty = 100, tiers = { { 100, 100 } } }
+  open(ns, m)
+  local draws = 0
+  ns.App.plays = (function(plays)
+    return function(...)
+      draws = draws + 1
+      return plays(...)
+    end
+  end)(ns.App.plays)
+  local function frames(n)
+    for _ = 1, n do
+      m.fire("ITEM_DATA_LOAD_RESULT", 999, true)
+      m.wait()
+    end
+  end
+  ns.AuctionView.toggle()
+  draws = 0
+  frames(10)
+  eq(draws, 1, "one redraw in half a second")
+  frames(30)
+  eq(draws <= 3, true, "one a second")
+  draws = 0
+  m.wait(2)
+  m.wait()
+  draws = 0
+  for _ = 1, 10 do
+    m.fire("ITEM_DATA_LOAD_RESULT", 424242, true)
+    m.wait()
+  end
+  eq(draws, 0, "nothing on screen waits for that item")
+end)
+
+test("price days move with midnight", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  for _, row in ipairs(rows(auction())) do
+    if row.item.key == 3 then row.scripts.OnClick(row) end
+  end
+  m.wait()
+  local function hoverToday()
+    local last
+    for _, r in ipairs(regions) do
+      if r.scripts.OnEnter and visible(r) then last = r end
+    end
+    last.scripts.OnEnter(last)
+    return allText(auction()):match("(%a+, today: [^\n]*)")
+  end
+  local before = hoverToday()
+  assert(before and not before:find("no scan"), tostring(before))
+  m.wait(86400)
+  m.wait()
+  local after = hoverToday()
+  assert(after:find("no scan"), after)
+  assert(after:sub(1, 3) ~= before:sub(1, 3), "weekday moved")
+end)
+
+test("long farm names, play titles and reasons are shown whole", function()
+  local ns, m = boot()
+  fill(ns, m)
+  local longest = ""
+  for _, farm in ipairs(ns.FarmData) do
+    if #farm.name > #longest then longest = farm.name end
+  end
+  ns.App.db.items[1].name = longest
+  ns.App.db.farms = {}
+  local farm
+  for _, candidate in ipairs(ns.FarmData) do
+    if candidate.name == longest then farm = candidate end
+  end
+  m.level = farm.max
+  ns.App.db.farms[farm.key] = { runs = 3, seconds = 3600, kills = 200, money = 30000000, loot = {} }
+  local reason = "Cheap, but relisting would not earn anything after the cut and the next listing."
+  ns.Ranker.skips = function() return { { itemID = 1, reason = reason }, { itemID = 3, reason = reason } } end
+  open(ns, m)
+  local found = 0
+  local function check(window, needle)
+    for _, s in ipairs(strings(window)) do
+      if s.text:find(needle, 1, true) then
+        found = found + 1
+        assert(whole(s), "cut: " .. s.text)
+      end
+    end
+  end
+  layout(auction(), "long skips")
+  check(auction(), reason)
+  eq(found, 2, "both reasons shown")
+  check(auction(), longest)
+  click(panel(), "Go farming")
+  m.wait()
+  found = 0
+  check(panel(), longest)
+  assert(found > 0, "farm name shown")
+  layout(panel(), "long farm")
+  click(panel(), "Stay in town")
+  m.wait()
+  check(panel(), longest)
+  layout(panel(), "long titles")
+end)
+
+test("a thin market gets no verdict and says why", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  ns.App.db.items[9] = { name = "Lonely Gem", vendor = 1, stack = 20, commodity = true }
+  market.latest[9] = { t = m.now, qty = 1, tiers = { { 500, 1 } } }
+  for i = 0, 9 do ns.History.record(market.history, 9, ns.App.day() - i, i == 0 and 500 or 1000, 1) end
+  ns.App.db.reminders[9] = { below = 1 }
+  market.lastScan = m.now
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  has(auction(), "Too few are listed to trust the price.")
+  eq(allText(auction()):find("Buy now", 1, true), nil)
+  eq(allText(auction()):find("Sell yours", 1, true), nil)
+  layout(auction(), "thin")
 end)
 
 for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end
