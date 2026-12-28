@@ -368,5 +368,6 @@ SlashCmdList.COINWISE = function(input)
     print("Coinwise: " .. (ok and "scan started." or text))
     return
   end
+  if input:lower():match("^%s*log%s*$") then return ns.DungeonLog.toggle() end
   Panel.toggle()
 end

@@ -10,6 +10,7 @@ read_globals = {
   "BuyMerchantItem",
   "CreateFrame",
   "date", "debugprofilestop", "Enum", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxItem", "GetInboxNumItems",
+  "GetInstanceInfo", "GetRepairAllCost",
   "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT",
   "GetCurrentRegion", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMerchantItemID",
   "GetMerchantNumItems", "GetMoney", "GetNumLootItems", "GetProfessionInfo", "GetProfessions", "GetRealmName",

@@ -18,6 +18,8 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 3. Scan on a few different days. Price patterns need at least 3 to 5 days, weekly ones about 4 weeks.
 4. Type `/cw` or `/coinwise`, or click the coin button by the minimap, to open the panel. Drag the button to move it.
 
+Type `/cw log` to record what the game shows in a dungeon run, and again to stop; the notes stay on your computer.
+
 ## What it cannot do
 
 - It sees prices only when you scan.
