@@ -21,6 +21,8 @@ local MONEY_SECONDS = 5
 local TRIM_SECONDS = 3
 -- A purchase whose answer never came is looked for in the mail only after this long.
 local ANSWER_SECONDS = 60
+-- A post not confirmed by now has failed.
+local POST_SECONDS = 10
 local LOGIN_SECONDS = 10
 local loginAt = 0
 
@@ -318,23 +320,46 @@ ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
   forget()
 end)
 
+local function dropFailedPosts()
+  for i = #posts, 1, -1 do
+    local failed = posts[i]
+    if time() - failed.t > POST_SECONDS then
+      table.remove(posts, i)
+      for j = i, #posts do
+        if posts[j].itemID == failed.itemID then posts[j].before = posts[j].before - failed.qty end
+      end
+    end
+  end
+end
+
 -- The created event names no item, so the post call is remembered for it.
 local function post(location, _, qty)
+  dropFailedPosts()
   local itemID, key = C_Item.GetItemID(location), App.marketKey()
   local entry = holdings(key)[itemID]
   local before = entry and entry.listed or 0
   for _, earlier in ipairs(posts) do
     if earlier.itemID == itemID then before = before + earlier.qty end
   end
-  posts[#posts + 1] = { itemID = itemID, qty = qty, key = key, before = before, t = time() }
+  posts[#posts + 1] = { itemID = itemID, qty = qty, key = key, before = before, had = carried(itemID), t = time() }
 end
 
 hooksecurefunc(C_AuctionHouse, "PostItem", post)
 hooksecurefunc(C_AuctionHouse, "PostCommodity", post)
 
 ns.Events.on("AUCTION_HOUSE_AUCTION_CREATED", function()
-  local confirmed = table.remove(posts, 1)
-  if not confirmed then return end
+  dropFailedPosts()
+  if not posts[1] then return end
+  -- The one whose goods left the bags, else the oldest.
+  local pick = 1
+  for i, waiting in ipairs(posts) do
+    counts[waiting.itemID] = nil
+    if carried(waiting.itemID) <= waiting.had - waiting.qty then
+      pick = i
+      break
+    end
+  end
+  local confirmed = table.remove(posts, pick)
   ns.Items.get(confirmed.itemID)
   ns.Holdings.post(holdings(confirmed.key), confirmed.itemID, confirmed.before, confirmed.qty, time())
   match()
