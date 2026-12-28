@@ -21,6 +21,8 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 ## What it cannot do
 
 - It sees prices only when you scan.
+- The game's vendor prices are sometimes wrong, so until a vendor has paid you for an item, Coinwise only suggests
+  testing one.
 - Gear variants share one price, so crafted gear and other non-stacking goods get no auction play in version 1.
 - It does not buy, post or craft without a click, and it does not post auctions at all.
 - Every gain is an estimate. Prices move and auctions may not sell.

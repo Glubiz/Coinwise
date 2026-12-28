@@ -54,7 +54,7 @@ local function row(size, right, wideDetail)
   frame.left = size + 12
   local room = CONTENT - frame.left
   frame.title = Theme.text(frame, 17, "text", room - right, true)
-  frame.title:SetMaxLines(3)
+  frame.title:SetMaxLines(6)
   frame.detail = Theme.text(frame, 15, "secondary", wideDetail and room or room - right, true)
   frame.below = wideDetail and 40 or 0
   return frame
@@ -117,7 +117,7 @@ local function build()
   w.head.icon = Theme.icon(w.head, 60)
   Theme.place(w.head.icon, w.head, 0, 0)
   w.head.title = Theme.text(w.head, 21, "text", CONTENT - 74, true)
-  w.head.title:SetMaxLines(4)
+  w.head.title:SetMaxLines(5)
   w.head.detail = Theme.text(w.head, 16, "secondary", CONTENT - 74, true)
   w.figures = Theme.figuresCard(window, CONTENT)
   w.note = Theme.text(window, 15, "secondary", CONTENT, true)
@@ -199,7 +199,7 @@ local function steps(P, play)
     local detail = first.qty .. " x " .. Theme.name(P, first.itemID)
     if #play.buys > 1 then detail = detail .. " and " .. (#play.buys - 1) .. " more" end
     detail = detail .. ", about " .. Theme.money(cost)
-    local title = play.recipeID and "Buy materials" or "Buy them"
+    local title = play.recipeID and "Buy materials" or first.qty == 1 and "Buy it" or "Buy them"
     if ns.Scanner.isOpen() then
       step(n, first.itemID, title, detail, "Show", function() ns.AuctionView.show(first.itemID, play.id) end)
     else
@@ -211,11 +211,16 @@ local function steps(P, play)
     step(n, play.itemID, "Craft " .. play.qty, "In your profession window", "Craft",
       function() craft(play.recipeID, play.qty) end)
   end
-  step(n + 1, play.itemID, toVendor(play) and "Sell to a vendor" or "Sell at auction",
-    Theme.coins(play.sum[1].label:gsub("^Sales at", "List at")))
+  local sale = Theme.coins(play.sum[1].label:gsub("^Sales at", "List at"))
+  if Theme.unconfirmed(P, play) then
+    sale = "Vendor price " .. Theme.money(P:vendor(play.itemID)) .. " each, not confirmed"
+  end
+  step(n + 1, play.itemID, toVendor(play) and "Sell to a vendor" or "Sell at auction", sale)
 end
 
 local function title(P, play)
+  -- An unconfirmed vendor sale keeps the plan's own title, which says when it is a test.
+  if Theme.unconfirmed(P, play) then return play.title end
   local name = Theme.name(P, play.itemID)
   if play.kind == "flip" then return "Resell " .. name end
   if play.kind == "vendorflip" then return "Sell " .. name .. " to a vendor" end
@@ -243,7 +248,8 @@ local function town(P, result)
     if not frame then break end
     frame.icon:SetItem(play.itemID)
     frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
-    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play))
+    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play) ..
+      (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
     action(frame.act, "Craft", function() craft(play.recipeID, 1) end)
     putRow(frame)
   end
@@ -279,7 +285,8 @@ local function town(P, result)
     if not play then break end
     line.icon:SetItem(play.itemID, play.qty)
     line.title:SetText(title(P, play))
-    line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. Theme.outlay(play))
+    line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. Theme.outlay(play) ..
+      (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
     Theme.setGain(line.gain, play.gain)
     putRow(line)
   end

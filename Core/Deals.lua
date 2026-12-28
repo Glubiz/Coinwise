@@ -13,14 +13,19 @@ Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
 -- Percent a craft, a price step or a whole play must earn over what it costs.
 Deals.MIN_RETURN = 10
 Deals.NO_GOLD = "That is all your gold pays for."
+local NOT_PROVEN = "Not proven. Try one before you buy more."
+local PAID_BEFORE = "A vendor has paid you this price before."
 
 function Deals.pays(gain, cost)
   return gain > 0 and gain * 100 >= cost * Deals.MIN_RETURN
 end
 
 function Deals.sure(P, itemID, confidence)
-  if confidence == "vendor" then return "Certain. Vendors always pay this." end
-  if confidence == "listing" then return "The vendor price is fixed. The listings may be gone." end
+  if confidence == "vendor" or confidence == "listing" then
+    if not P:vendorProven(itemID) then return NOT_PROVEN end
+    if confidence == "vendor" then return PAID_BEFORE end
+    return PAID_BEFORE .. " The listings may be gone."
+  end
   if confidence == "own" then
     return "Fairly sure. You sold " .. P:sold(itemID) .. " in the last two weeks."
   end
@@ -28,6 +33,17 @@ function Deals.sure(P, itemID, confidence)
     return "Less sure. Based on " .. P:usual(itemID).n .. " days of prices, not on your own sales."
   end
   return "A first guess. Scan for a few more days."
+end
+
+local function claimReason(price)
+  return "The game lists a vendor price of " .. money(price) .. ", but it has been wrong for some items. " ..
+    "The full amount appears once a vendor has paid for one."
+end
+
+local function vendorRow(P, itemID, price, copper)
+  local label = "Vendor pays " .. money(price) .. " each"
+  if not P:vendorProven(itemID) then label = "Listed vendor price " .. money(price) .. ", not proven" end
+  return { label = label, copper = copper }
 end
 
 local function play(P, fields)
@@ -146,12 +162,13 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
   end
   fields.kind, fields.recipeID, fields.itemID, fields.qty = kind, recipe.id, recipe.itemID, crafts
   fields.title = "Craft " .. crafts .. " x " .. (P:name(recipe.itemID))
+  if fields.test then fields.title = "Test first: craft " .. crafts .. " x " .. P:name(recipe.itemID) .. " and sell it to a vendor" end
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
   fields.town, fields.buys = true, basket.buys
   fields.cash = basket.cost - basket.ownedCost
   fields.owned, fields.ownedCost, fields.vendorCost = basket.owned, basket.ownedCost, basket.vendorCost
-  if fields.confidence == "vendor" and #basket.buys > 0 then
-    fields.sure = "Certain sale: vendors always pay this. The material listings may be gone."
+  if fields.confidence == "vendor" and not fields.test and #basket.buys > 0 then
+    fields.sure = PAID_BEFORE .. " The material listings may be gone."
   end
   return play(P, fields)
 end
@@ -187,15 +204,17 @@ function Deals.craftVendor(P, recipe, opts)
   if not price or price <= 0 then return nil end
 
   local limit, why = craftLimit(recipe, opts)
+  local test = not P:vendorProven(itemID)
+  if test and limit > 1 then limit, why = 1, "One craft only, until a vendor has paid for this." end
   local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
     return price * n * yield
   end)
-  if crafts == 0 then return nil end
+  if crafts == 0 or not P:vendorSellable(itemID) then return nil end
 
   return craftPlay(P, recipe, "craftvendor", crafts, basket, {
-    gain = worth - basket.cost, confidence = "vendor", limitWhy = limitWhy,
-    sum = { { label = "Vendor pays " .. money(price) .. " each", copper = worth } },
-    reason = "A vendor pays more than the materials cost.",
+    gain = worth - basket.cost, confidence = "vendor", limitWhy = limitWhy, test = test or nil,
+    sum = { vendorRow(P, itemID, price, worth) },
+    reason = test and claimReason(price) or "A vendor pays more than the materials cost.",
   })
 end
 
@@ -206,7 +225,7 @@ function Deals.cooldown(P, recipe, readyAt, now)
 
   local itemID, yield = recipe.itemID, recipe.min or 1
   local unit = P:wanted(itemID) >= 1 and P:sell(itemID)
-  local vendor = P:vendor(itemID) or 0
+  local vendor = P:vendorFloor(itemID)
   local sum, worth, confidence, reason
   if unit then
     sum, worth = auctionSale(P, itemID, unit, yield)
@@ -215,7 +234,7 @@ function Deals.cooldown(P, recipe, readyAt, now)
   end
   if not unit or vendor * yield > worth then
     worth, confidence = vendor * yield, "vendor"
-    sum = { { label = "Vendor pays " .. money(vendor) .. " each", copper = worth } }
+    sum = { vendorRow(P, itemID, vendor, worth) }
     reason = "A vendor pays more than the materials cost."
   end
   if not Deals.pays(worth - basket.cost, basket.cost) or basket.cost - basket.ownedCost > P:cash() then return nil end
@@ -276,37 +295,44 @@ end
 -- Without a play, the second result says whether the return or the gold was too small.
 function Deals.vendorFlip(P, itemID)
   local price, latest = P:vendor(itemID), P.market.latest[itemID]
-  if not price or not latest then return nil end
+  if not price or not latest or P:bound(itemID) then return nil end
+  local test = not P:vendorProven(itemID)
 
   local qty, cost, maxUnit, limitWhy = 0, 0, nil, nil
   for _, tier in ipairs(latest.tiers) do
     local unit = tier[1]
     if not Deals.pays(price - unit, unit) then break end
-    local count = math.min(tier[2], math.floor((P:cash() - cost) / unit))
+    local offered = test and 1 or tier[2]
+    local count = math.min(offered, math.floor((P:cash() - cost) / unit))
     if count > 0 then
       qty, cost, maxUnit = qty + count, cost + count * unit, unit
     end
-    if count < tier[2] then
+    if count < offered then
       limitWhy = Deals.NO_GOLD
       break
     end
+    if test then break end
   end
   if qty == 0 then
     if limitWhy then return nil, "You do not carry enough gold to buy it." end
     local low = P:low(itemID)
-    if low and low < price then
-      return nil, "A vendor pays more, but under " .. Deals.MIN_RETURN .. "% more than it costs."
+    if not low or low >= price then return nil end
+    if test then
+      return nil, "The listed vendor price is under " .. Deals.MIN_RETURN .. "% above the cost, and not proven."
     end
-    return nil
+    return nil, "A vendor pays more, but under " .. Deals.MIN_RETURN .. "% more than it costs."
   end
+  if not P:vendorSellable(itemID) then return nil end
 
   local gain = price * qty - cost
+  local title = "Buy " .. qty .. " x " .. P:name(itemID) .. " and sell to a vendor"
+  if test then title = "Test first: buy " .. qty .. " x " .. P:name(itemID) .. " and sell it to a vendor" end
   return play(P, {
-    kind = "vendorflip", itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
+    kind = "vendorflip", test = test or nil, itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
     confidence = "listing", cash = cost, limitWhy = limitWhy,
-    title = "Buy " .. qty .. " x " .. P:name(itemID) .. " and sell to a vendor",
-    reason = "Listed below the " .. money(price) .. " a vendor pays.",
-    sum = { { label = "Vendor pays " .. money(price) .. " each", copper = price * qty },
+    title = title,
+    reason = test and claimReason(price) or "Listed below the " .. money(price) .. " a vendor pays.",
+    sum = { vendorRow(P, itemID, price, price * qty),
       { label = "Purchase", copper = -cost } },
     buys = { { itemID = itemID, qty = qty, cost = cost, maxUnit = maxUnit } },
   })

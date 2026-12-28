@@ -4,6 +4,7 @@ local Items = {}
 ns.Items = Items
 
 local requested = {}
+local sellLineSeen = false
 
 local function request(id)
   if requested[id] then return end
@@ -23,6 +24,26 @@ function Items.get(id)
   request(id)
   return nil
 end
+
+local function sellLine(data)
+  for _, line in ipairs(data.lines) do
+    if line.type == Enum.TooltipDataLineType.SellPrice then return true end
+  end
+  return false
+end
+
+-- True for a loaded item whose own tooltip offers no sell price. Kept for the session once certain.
+Items.unpriced = setmetatable({}, { __index = function(cache, id)
+  if not C_Item.GetItemInfo(id) then return request(id) end
+  local data = C_TooltipInfo.GetItemByID(id)
+  if not data then return nil end
+  local priced = sellLine(data)
+  sellLineSeen = sellLineSeen or priced
+  -- A missing line only means something once the client has shown that it lists sell prices at all.
+  if not sellLineSeen then return nil end
+  cache[id] = not priced
+  return cache[id]
+end })
 
 -- Icon and quality; either is nil until the client has the item.
 function Items.look(id)

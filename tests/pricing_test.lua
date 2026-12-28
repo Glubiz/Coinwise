@@ -39,7 +39,7 @@ end)
 
 test("net counts the cut, the deposit and the vendor value of unsold units", function()
   local w = h.world()
-  w.put(1, { tiers = { { 1000, 10 } }, vendor = 100 })
+  w.put(1, { tiers = { { 1000, 10 } }, vendor = 100, proven = true })
   -- 1000*10*.95*.6 + (1000 - 200)*.4
   near(w.P:net(1, 1000, 10), 6020, 1)
   w.put(2, { tiers = { { 1000, 10 } } })

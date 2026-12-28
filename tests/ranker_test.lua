@@ -5,7 +5,7 @@ local function setup()
   local w = h.world()
   w.put(100, { tiers = { { 9500, 500 } }, days = 6, sold = 400 })
   w.put(200, { tiers = { { 5500, 40 } } })
-  w.put(300, { vendor = 100, tiers = { { 60, 2 } } })
+  w.put(300, { vendor = 100, proven = true, tiers = { { 60, 2 } } })
   w.char = {
     recipes = {
       [1] = { id = 1, itemID = 100, min = 1, reagents = { { 200, 1 } } },
@@ -77,8 +77,8 @@ end)
 
 test("skips say when the return or the gold is too small", function()
   local w = h.world()
-  w.put(1, { vendor = 105, tiers = { { 100, 20 } } })
-  w.put(2, { vendor = 200, tiers = { { 100, 20 } } })
+  w.put(1, { vendor = 105, proven = true, tiers = { { 100, 20 } } })
+  w.put(2, { vendor = 200, proven = true, tiers = { { 100, 20 } } })
   w.put(3, { tiers = { { 500, 4 }, { 1000, 100 } }, usual = 1000, days = 6 })
   w.put(4, { tiers = { { 600, 4 }, { 860, 100 } }, usual = 1000, days = 6 })
   w.P.money = 99
@@ -94,4 +94,12 @@ test("an empty market gives empty lists", function()
   local w = h.world()
   local result = w.ns.Ranker.plays({ P = w.P, mode = "town", minutes = 60, now = h.NOW })
   eq({ result.first, result.ranked, w.ns.Ranker.buys(result) }, { {}, {}, {} })
+end)
+
+test("tests of unproven vendor prices rank last, three at most, and displace no auction play", function()
+  local w = setup()
+  for id = 1, 5 do w.put(id, { vendor = 100000 * id, tiers = { { 100, 10 } } }) end
+  w.put(100, { vendor = 90000, tiers = { { 9500, 500 } }, days = 6, sold = 400 })
+  local result = plays(w, "farm", 60)
+  eq(ids(result.ranked), { "farm:rich", "craft:1", "vendorflip:300", "vendorflip:5", "vendorflip:4", "vendorflip:3" })
 end)

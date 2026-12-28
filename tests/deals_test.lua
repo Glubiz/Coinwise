@@ -70,12 +70,13 @@ end)
 
 test("craft to vendor only when the vendor pays more than the materials", function()
   local w = h.world()
-  w.put(100, { vendor = 3000 })
+  w.put(100, { vendor = 3000, proven = true })
   w.put(200, { tiers = { { 2000, 5 } } })
   local r = recipe(1, 100, { { 200, 1 } })
   local p = w.ns.Deals.craftVendor(w.P, r)
   eq({ p.qty, p.gain, p.confidence, p.low == p.high }, { 5, 5000, "vendor", true })
-  eq(p.sure, "Certain sale: vendors always pay this. The material listings may be gone.")
+  eq(p.sure, "A vendor has paid you this price before. The material listings may be gone.")
+  w.db.vendorSeen[100] = nil
   w.items[100].vendor = 2000
   eq(w.ns.Deals.craftVendor(w.P, r), nil)
   w.items[100].vendor = nil
@@ -125,9 +126,10 @@ end)
 
 test("vendor flip buys only below the vendor price", function()
   local w = h.world()
-  w.put(1, { vendor = 100, tiers = { { 60, 2 }, { 90, 3 }, { 100, 50 } } })
+  w.put(1, { vendor = 100, proven = true, tiers = { { 60, 2 }, { 90, 3 }, { 100, 50 } } })
   local p = w.ns.Deals.vendorFlip(w.P, 1)
   eq({ p.qty, p.gain, p.buys[1].maxUnit, p.town }, { 5, 110, 90, true })
+  w.db.vendorSeen[1] = nil
   w.items[1].vendor = 60
   eq(w.ns.Deals.vendorFlip(w.P, 1), nil)
   w.items[1].vendor = nil
@@ -192,9 +194,9 @@ end)
 
 test("a vendor flip is not certain: the listings may be gone", function()
   local w = h.world()
-  w.put(1, { vendor = 100, tiers = { { 60, 2 } } })
+  w.put(1, { vendor = 100, proven = true, tiers = { { 60, 2 } } })
   local p = w.ns.Deals.vendorFlip(w.P, 1)
-  eq(p.sure, "The vendor price is fixed. The listings may be gone.")
+  eq(p.sure, "A vendor has paid you this price before. The listings may be gone.")
   eq({ p.confidence ~= "vendor", p.low < p.gph, p.high > p.gph }, { true, true, true })
 end)
 
@@ -223,7 +225,8 @@ test("an absurd listing does not raise what an owned reagent is worth", function
 end)
 
 local function withMoney(w, money, owned)
-  return w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money, owned = owned })
+  return w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money, owned = owned,
+    vendorSeen = w.db.vendorSeen })
 end
 
 test("1910g of listings a few copper under the vendor price is no play", function()
@@ -236,7 +239,7 @@ end)
 
 test("a vendor flip takes only the steps returning at least 10%, and exactly 10% passes", function()
   local w = h.world()
-  w.put(1, { vendor = 110, tiers = { { 100, 5 }, { 101, 50 } } })
+  w.put(1, { vendor = 110, proven = true, tiers = { { 100, 5 }, { 101, 50 } } })
   local p = w.ns.Deals.vendorFlip(w.P, 1)
   eq({ p.qty, p.gain, p.buys[1].cost, p.buys[1].maxUnit }, { 5, 50, 500, 100 })
 end)
@@ -251,7 +254,7 @@ end)
 
 local function vendorCraft(price)
   local w = h.world()
-  w.put(100, { vendor = price })
+  w.put(100, { vendor = price, proven = true })
   w.put(200, { tiers = { { 900, 3 }, { 1000, 2 }, { 1001, 50 } } })
   return w, recipe(1, 100, { { 200, 1 } })
 end
@@ -295,9 +298,73 @@ test("a flip buys whole steps it can pay for, a vendor flip part of one", functi
   eq(w.ns.Deals.flip(withMoney(w, 4400), 1).qty, 8)
 
   w = h.world()
-  w.put(1, { vendor = 100, tiers = { { 60, 5 } } })
+  w.put(1, { vendor = 100, proven = true, tiers = { { 60, 5 } } })
   p = w.ns.Deals.vendorFlip(withMoney(w, 130), 1)
   eq({ p.qty, p.gain, p.cash, p.limitWhy }, { 2, 80, 120, "That is all your gold pays for." })
   eq(w.ns.Deals.vendorFlip(withMoney(w, 59), 1), nil)
   eq(w.ns.Deals.vendorFlip(w.P, 1).limitWhy, nil)
+end)
+
+local function powder(price, proven)
+  local w = h.world()
+  w.ns.VendorRefused = h.load({ "Data/VendorRefused.lua" }).VendorRefused
+  w.put(5530, { vendor = 125, proven = proven, tiers = { { price, 3000 } } })
+  return w
+end
+
+test("3000 Blinding Powder for a vendor that takes none is no suggestion", function()
+  -- 1s 15c is the reported listing; at 1s it would also clear the 10% return.
+  for _, price in ipairs({ 115, 100 }) do
+    local w = powder(price)
+    eq(w.ns.Deals.vendorFlip(withMoney(w, 100000000), 5530), nil)
+    eq(w.ns.Ranker.plays({ P = w.P, mode = "town", minutes = 60, now = h.NOW }).ranked, {})
+    eq({ w.P:vendor(5530), w.P:vendorRefused(5530), w.P:vendorProven(5530) }, { 0, true, false })
+  end
+  local w = powder(100, true)
+  eq({ w.ns.Deals.vendorFlip(w.P, 5530).qty, w.P:vendor(5530) }, { 3000, 125 })
+end)
+
+local function unproven()
+  local w = h.world()
+  w.put(9, { vendor = 200, tiers = { { 100, 3000 } } })
+  return w
+end
+
+test("the test play says it is one", function()
+  local w = unproven()
+  local p = w.ns.Deals.vendorFlip(w.P, 9)
+  eq({ p.qty, p.cash, p.gain, p.test, #p.buys, p.buys[1].qty }, { 1, 100, 100, true, 1, 1 })
+  eq(p.title, "Test first: buy 1 x Thing 9 and sell it to a vendor")
+  eq(p.sure, "Not proven. Try one before you buy more.")
+  eq(p.sum[1].label, "Listed vendor price 2s, not proven")
+  eq(p.reason:find("wrong for some items", 1, true) ~= nil, true)
+  w.db.vendorSeen[9] = 200
+  p = w.ns.Deals.vendorFlip(w.P, 9)
+  eq({ p.qty, p.test }, { 3000, nil })
+  w.db.vendorSeen[9] = 0
+  eq(w.ns.Deals.vendorFlip(w.P, 9), nil)
+end)
+
+test("an unproven vendor craft is one craft, and a bound item is never flipped", function()
+  local w = h.world()
+  w.put(100, { vendor = 3000 })
+  w.put(200, { tiers = { { 1000, 50 } } })
+  local r = recipe(1, 100, { { 200, 1 } })
+  local p = w.ns.Deals.craftVendor(w.P, r)
+  eq({ p.qty, p.test, p.sure }, { 1, true, "Not proven. Try one before you buy more." })
+  eq(p.title, "Test first: craft 1 x Thing 100 and sell it to a vendor")
+  eq(w.ns.Deals.cooldown(w.P, r, nil, h.NOW), nil, "a claim is no fallback for a cooldown")
+  w.put(1, { vendor = 200, proven = true, bind = 1, tiers = { { 100, 5 } } })
+  eq(w.ns.Deals.vendorFlip(w.P, 1), nil)
+end)
+
+test("only a proven vendor price makes unsold goods worth something", function()
+  local function net(proven)
+    local w = h.world()
+    w.put(1, { vendor = 1000, proven = proven, tiers = { { 2000, 10 } }, days = 6 })
+    return w.P:net(1, 2000, 1), w.P:saleValue(1, 1)
+  end
+  -- 75% of 1900, less the deposit of 200 on a quarter; proven adds a quarter of 1000.
+  eq({ net() }, { 1375, 1375 })
+  eq({ net(true) }, { 1625, 1625 })
 end)

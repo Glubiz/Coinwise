@@ -82,10 +82,17 @@ function Region:Show()
   self.shown = true
   if self.scripts.OnShow then self.scripts.OnShow(self) end
 end
+-- As in the client, hiding a frame also tells the frames that were visible inside it.
+local function hidden(r)
+  if r.scripts.OnHide then r.scripts.OnHide(r) end
+  for _, child in ipairs(regions) do
+    if child.parent == r and child.shown then hidden(child) end
+  end
+end
 function Region:Hide()
   if not self.shown then return end
   self.shown = false
-  if self.scripts.OnHide then self.scripts.OnHide(self) end
+  hidden(self)
 end
 function Region:SetShown(shown) if shown then self:Show() else self:Hide() end end
 function Region:IsShown() return self.shown end
@@ -110,8 +117,13 @@ function Region:SetTextColor(r, g, b) self.color = { r, g, b } end
 function Region:SetColorTexture(r, g, b) self.fill, self.texture = { r, g, b }, nil end
 function Region:SetWordWrap(wrap) self.wrap = wrap end
 function Region:SetMaxLines(lines) self.maxLines = lines end
+function Region:SetMouseClickEnabled(enabled) self.mouseClick = enabled end
+function Region:SetMouseMotionEnabled(enabled) self.mouseMotion = enabled end
 function Region:GetStringHeight()
-  local lines = self.wrap and #wrapped(self.text, self.size, self.w) or 1
+  local lines = self.wrap and 0 or 1
+  if self.wrap then
+    for part in (self.text .. "\n"):gmatch("(.-)\n") do lines = lines + #wrapped(part, self.size, self.w) end
+  end
   return math.min(lines, self.maxLines or lines) * math.ceil(self.size * 1.15)
 end
 function Region:SetJustifyH(justify) self.justify = justify end
@@ -259,8 +271,11 @@ local function boot(db)
   function tip:SetOwner(owner) self.owner, self.lines = owner, {} end
   function tip:SetText(text) self.lines = { text } end
   function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+  function tip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " | " .. right end
+  function tip:SetHyperlink(link, _, _, hideVendorPrice) self.lines, self.hideVendorPrice = { link }, hideVendorPrice end
+  function tip:IsOwned(owner) return self.owner == owner end
   function tip:Show() self.shown = true end
-  function tip:Hide() self.shown = false end
+  function tip:Hide() self.shown, self.owner = false, nil end
   _G.GameTooltip = tip
   for _, file in ipairs(UI) do assert(loadfile("UI/" .. file .. ".lua"))("Coinwise", ns) end
   -- The UI files register for login after the mock already fired it.
@@ -293,6 +308,7 @@ local function fill(ns, m)
   local today = ns.App.day()
   local function put(id, name, tiers, past, vendor)
     db.items[id] = { name = name, vendor = vendor or 100, stack = 20, bind = 0, commodity = true }
+    db.vendorSeen[id] = vendor or 100
     local qty = 0
     for _, tier in ipairs(tiers) do qty = qty + tier[2] end
     market.latest[id] = { t = m.now, qty = qty, tiers = tiers }
@@ -402,6 +418,7 @@ test("page totals only add up what the carried gold pays for together", function
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   for id = 1, 2 do
     ns.App.db.items[id] = { name = "Thing " .. id, vendor = 200, stack = 20, bind = 0, commodity = true }
+    ns.App.db.vendorSeen[id] = 200
     market.latest[id] = { t = m.now, qty = 10, tiers = { { 100, 10 } } }
   end
   market.lastScan = m.now
@@ -415,10 +432,11 @@ test("page totals only add up what the carried gold pays for together", function
   has(auction(), "Spend about 20s to make about 20s,")
 end)
 
--- One item a vendor pays 200 for, 50 of them listed at 100.
+-- One item a vendor has paid 200 for, 50 of them listed at 100.
 local function vendorDeal(ns, m, money)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[1] = { name = "Thing", vendor = 200, stack = 20, bind = 0, commodity = true }
+  ns.App.db.vendorSeen[1] = 200
   market.latest[1] = { t = m.now, qty = 50, tiers = { { 100, 50 } } }
   market.lastScan = m.now
   m.money = money
@@ -1018,7 +1036,7 @@ test("check your mail stays after the auction house closed during a purchase", f
   eq(m.count("StartCommoditiesPurchase"), 2)
 end)
 
-test("the mail notice ends when dismissed or another item is bought", function()
+test("the mail notice ends when dismissed, not when another item is bought", function()
   local ns, m = boot()
   closedWhileBuying(ns, m)
   click(auction(), "Dismiss")
@@ -1038,7 +1056,102 @@ test("the mail notice ends when dismissed or another item is bought", function()
   has(auction(), "Check your mail")
   click(auction(), "Buy %d+ for")
   m.wait()
+  has(auction(), "Check your mail")
+end)
+
+local function select(itemID)
+  for _, row in ipairs(rows(auction())) do
+    if row.item.buy.itemID == itemID then return row.scripts.OnClick(row) end
+  end
+  error("no row for item " .. itemID)
+end
+
+local function otherThan(itemID, another)
+  for _, row in ipairs(rows(auction())) do
+    local found = row.item.buy.itemID
+    if found ~= itemID and found ~= another then return found end
+  end
+end
+
+-- A second purchase, of another item, whose outcome is unknown too.
+local function secondUnknown(ns, m, first)
+  local second = otherThan(first.itemID)
+  select(second)
+  m.wait()
+  quote(ns, m, 0.9)
+  click(auction(), "Confirm ")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.wait()
+  m.openAH()
+  return second
+end
+
+local function warns(ns, itemID)
+  return allText(auction()):find(ns.App.db.items[itemID].name .. ": The auction house closed.", 1, true) ~= nil
+end
+
+test("the mail notice survives buying another item and ends only when acknowledged", function()
+  local ns, m = boot()
+  local first = closedWhileBuying(ns, m)
+  eq(warns(ns, first.itemID), true, "names the item")
+  local second = otherThan(first.itemID)
+  select(second)
+  m.wait()
+  quote(ns, m, 0.9)
+  click(auction(), "Confirm ")
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  m.wait()
+  has(auction(), "arrives by mail")
+  eq(warns(ns, first.itemID), true, "kept through a purchase")
+  select(first.itemID)
+  m.wait()
+  local starts = m.count("StartCommoditiesPurchase")
+  click(auction(), "I checked my mail")
+  m.wait()
+  eq(m.count("StartCommoditiesPurchase"), starts, "acknowledging buys nothing")
+  click(auction(), "Buy %d+ for")
+  m.wait()
+  eq(warns(ns, first.itemID), false, "gone once acknowledged")
+end)
+
+test("two unknown purchases are both kept", function()
+  local ns, m = boot()
+  local first = closedWhileBuying(ns, m)
+  local second = secondUnknown(ns, m, first)
+  eq(warns(ns, first.itemID), true)
+  eq(warns(ns, second), true)
+  layout(auction(), "two unknown")
+  -- Each item still has to be acknowledged on its own.
+  select(first.itemID)
+  m.wait()
+  click(auction(), "I checked my mail")
+  select(second)
+  m.wait()
+  assert(button(auction(), "I checked my mail"), "second item still asks")
+  click(auction(), "Dismiss")
+  m.wait()
   eq(allText(auction()):find("Check your mail", 1, true), nil)
+end)
+
+test("a purchase message and the mail notice are both readable in the smallest window", function()
+  local ns, m = boot()
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  local first = closedWhileBuying(ns, m)
+  eq(auction().w, 760)
+  local second = secondUnknown(ns, m, first)
+  select(otherThan(first.itemID, second))
+  m.wait()
+  quote(ns, m, 2)
+  has(auction(), "Refused.")
+  eq(warns(ns, first.itemID), true)
+  eq(warns(ns, second), true)
+  layout(auction(), "message and notice")
+  for _, s in ipairs(strings(auction())) do
+    if s.text:find("Refused.", 1, true) or s.text:find("Check your mail", 1, true) then
+      assert(whole(s), "cut: " .. s.text)
+    end
+  end
 end)
 
 test("an expired quote or a failed purchase goes back to the buy button", function()
@@ -1464,6 +1577,192 @@ test("saved data from before the minimap button still gets one", function()
   local x, y = offset(minimapButton())
   near(x, 104 * math.cos(math.rad(225)), 1e-9)
   near(y, 104 * math.sin(math.rad(225)), 1e-9)
+end)
+
+local function hover(r)
+  assert(r.scripts.OnEnter, "nothing happens on hover")
+  r.scripts.OnEnter(r)
+end
+
+local function tip()
+  return plain(table.concat(GameTooltip.lines, "\n"))
+end
+
+-- The tooltip of an icon showing `qty` of an item with this data, listed at `tiers`.
+local function itemTip(ns, m, item, tiers, qty)
+  ns.App.db.items[50] = item
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.latest[50] = tiers and { t = m.now, qty = 100, tiers = tiers } or nil
+  local icon = ns.Theme.icon(UIParent, 40)
+  icon:SetItem(50, qty)
+  hover(icon)
+  eq(GameTooltip.shown, true)
+  return icon, market
+end
+
+-- Which vendor prices this account has really been paid.
+local function confirmed(ns, value)
+  ns.Pricing.vendorProven = function() return value end
+end
+
+local function thing(vendor, commodity)
+  return { name = "Thing", vendor = vendor, stack = 20, bind = 0, commodity = commodity ~= false }
+end
+
+test("an item tooltip says what a vendor pays and that nothing was scanned", function()
+  local ns, m = boot()
+  confirmed(ns, true)
+  itemTip(ns, m, thing(150))
+  eq(tip(), "item:50\n \nVendor pays | 1s 50c\nNo scan yet")
+  eq(GameTooltip.hideVendorPrice, true, "the game's sell price is left out")
+end)
+
+test("an item tooltip gives auction, usual and vendor prices with totals", function()
+  local ns, m = boot()
+  confirmed(ns, true)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 720
+  for i = 0, 2 do ns.History.record(market.history, 50, ns.App.day() - i, 300, 100) end
+  itemTip(ns, m, thing(150), { { 100, 2 }, { 200, 50 } }, 5)
+  eq(tip(), "item:50\n \nVendor pays | 1s 50c, 7s 50c for 5\nAuction house now | 1s, 8s to buy 5\n" ..
+    "Usual price | 3s over 3 days\nScanned 12 min ago")
+  -- Too few listed to buy that many, so no total is made up.
+  itemTip(ns, m, thing(150), { { 100, 2 } }, 5)
+  assert(tip():find("Auction house now | 1s\n", 1, true), tip())
+end)
+
+test("an item tooltip says not listed, not bought by vendors, and omits an unknown vendor price", function()
+  local ns, m = boot()
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now
+  itemTip(ns, m, thing(0))
+  eq(tip(), "item:50\n \nVendors do not buy this\nNot listed at the last scan\nScanned just now")
+  itemTip(ns, m, thing(nil))
+  eq(tip(), "item:50\n \nNot listed at the last scan\nScanned just now")
+end)
+
+test("a gear tooltip says the price covers every variant and adds no auction total", function()
+  local ns, m = boot()
+  confirmed(ns, true)
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now
+  itemTip(ns, m, thing(100, false), { { 500, 10 } }, 3)
+  eq(tip(), "item:50\n \nVendor pays | 1s, 3s for 3\nAuction house now | 5s\n" ..
+    "The auction price is the cheapest of any variant.\nScanned just now")
+end)
+
+test("a vendor price nobody has been paid is called unconfirmed, without a total", function()
+  local ns, m = boot()
+  confirmed(ns, false)
+  itemTip(ns, m, thing(150), nil, 5)
+  eq(tip(), "item:50\n \nVendor price 1s 50c, not confirmed\nNo scan yet")
+  itemTip(ns, m, thing(0), nil, 5)
+  eq(tip(), "item:50\n \nVendors do not buy this\nNo scan yet")
+end)
+
+test("a plan on an unconfirmed vendor price is never worded as a sure sale", function()
+  local ns, m = boot()
+  confirmed(ns, false)
+  vendorDeal(ns, m, 100)
+  local play = ns.App.plays().ranked[1]
+  eq(play.kind, "vendorflip")
+  local name = "Formula: Enchant Two-Handed Weapon - Superior Impact of the Very Long Name"
+  play.title = "Test first: buy 1 x " .. name .. " and sell it to a vendor"
+  ns.App.plays = function() return { first = {}, ranked = { play, play }, worthTrying = {} } end
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Test first: buy 1 x")
+  has(panel(), "Buy it")
+  has(panel(), "Vendor price 2s each, not confirmed")
+  has(panel(), "The vendor price is not confirmed.")
+  has(panel(), ", vendor price not confirmed")
+  eq(allText(panel()):find("Vendor pays", 1, true), nil)
+  has(auction(), "For a vendor, price not confirmed")
+  has(auction(), "Buy 1 to try at a vendor.")
+  has(auction(), "The vendor price is not confirmed.")
+  layout(panel(), "test plan")
+  layout(auction(), "test plan")
+  for _, s in ipairs(strings(panel())) do
+    if s.text:find("Test first", 1, true) then assert(whole(s), "cut: " .. s.text) end
+  end
+  confirmed(ns, true)
+  -- The stubbed plan is not replanned, so its row gets the wording a proven one has.
+  play.sum[1].label = "Vendor pays 2s each"
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Vendor pays 2s each")
+  eq(allText(panel()):find("not confirmed", 1, true), nil)
+  eq(allText(auction()):find("not confirmed", 1, true), nil)
+end)
+
+test("icons take the mouse for hovering only, and coins have no tooltip", function()
+  local ns, m = boot()
+  local icon = itemTip(ns, m, thing(100))
+  eq({ icon.mouseClick, icon.mouseMotion }, { false, true })
+  icon.scripts.OnLeave(icon)
+  eq(GameTooltip.shown, false)
+  hover(icon)
+  icon:SetCoin()
+  eq(GameTooltip.shown, false, "hidden when the icon turns into coins")
+  hover(icon)
+  eq(GameTooltip.shown, false)
+  -- Somebody else's tooltip is left alone.
+  local minimap = minimapButton()
+  hover(minimap)
+  icon.scripts.OnLeave(icon)
+  eq(GameTooltip.shown, true)
+end)
+
+test("rows show their item's tooltip and still select on a click", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries" }) do
+    click(auction(), tab)
+    m.wait()
+    local cards = rows(auction())
+    local row = cards[#cards]
+    hover(row)
+    eq(GameTooltip.owner == row, true, tab)
+    eq(GameTooltip.lines[1], "item:" .. row.icon.itemID, tab)
+    eq(row.icon.mouseMotion, false, "the row's icon leaves the mouse to the row")
+    row.scripts.OnClick(row)
+    m.wait()
+    eq(ns.Theme.rgb("accent"), row.edge.fill[1], tab .. " selected")
+    eq(GameTooltip.shown, true, tab .. " kept through the redraw of the same item")
+    row.scripts.OnLeave(row)
+    eq(GameTooltip.shown, false, tab .. " left")
+    hover(row)
+    click(auction(), tab == "Discoveries" and "What to buy" or "Discoveries")
+    m.wait()
+    eq(GameTooltip.shown, false, tab .. " page hidden")
+  end
+  click(auction(), "What to buy")
+  m.wait()
+  hover(rows(auction())[1])
+  click(auction(), "X")
+  eq(GameTooltip.shown, false, "window hidden")
+end)
+
+test("a tooltip goes away when its row scrolls to another item or empties", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  local row = rows(auction())[1]
+  local before = row.icon.itemID
+  hover(row)
+  local list = row.parent
+  list.scripts.OnMouseWheel(list, -1)
+  assert(row.icon.itemID ~= before, "the list scrolled")
+  eq(GameTooltip.shown, false)
+  hover(row)
+  row.UpdateTooltip(row)
+  eq(GameTooltip.lines[1], "item:" .. row.icon.itemID, "the refresh follows the row")
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.history, market.latest = {}, {}
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  eq(GameTooltip.shown, false, "row emptied")
 end)
 
 for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end

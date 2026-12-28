@@ -16,7 +16,8 @@ local BOUND = { [1] = true, [4] = true }
 
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
-    stock = context.owned or {}, paid = context.paid or {}, money = context.money, usuals = {} }, Pricing)
+    stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
+    unpriced = context.unpriced or {}, usuals = {} }, Pricing)
 end
 
 -- Copper carried; unlimited when the context does not say.
@@ -89,9 +90,35 @@ function Pricing:sell(id)
   return math.min(low, usual.mid)
 end
 
+-- The game's sell price is only a claim: proven means this account has sold the item to a vendor.
+-- seen holds what was observed, per unit, and 0 for a refusal.
+function Pricing:vendorProven(id)
+  return (self.seen[id] or 0) > 0
+end
+
+function Pricing:vendorRefused(id)
+  local seen = self.seen[id]
+  if seen then return seen == 0 end
+  if ns.VendorRefused and ns.VendorRefused[id] then return true end
+  return rawget(self.unpriced, id) == true
+end
+
 function Pricing:vendor(id)
+  if self:vendorRefused(id) then return 0 end
   local item = self.items[id]
-  return item and item.vendor
+  -- A price a vendor has paid beats the one the game claims.
+  return self.seen[id] or item and item.vendor
+end
+
+-- Also asks the game's tooltip, so only call it for an item about to be offered as a vendor sale.
+function Pricing:vendorSellable(id)
+  if self:vendorProven(id) then return true end
+  return not self.unpriced[id] and not self:vendorRefused(id)
+end
+
+-- What unsold goods can be counted on to fetch.
+function Pricing:vendorFloor(id)
+  return self:vendorProven(id) and self:vendor(id) or 0
 end
 
 function Pricing:sold(id)
@@ -122,9 +149,11 @@ end
 function Pricing:net(id, unit, qty)
   if qty <= 0 then return 0 end
   local chance = self:saleChance(id)
-  local vendor = (self:vendor(id) or 0) * qty
-  local deposit = math.max(1, vendor * DEPOSIT)
-  return math.floor(unit * qty * (1 - Pricing.CUT) * chance + (vendor - deposit) * (1 - chance))
+  local item = self.items[id]
+  -- The deposit is charged whether or not a vendor turns out to pay, so the claimed price still counts there.
+  local claimed = item and item.vendor or 0
+  local deposit = math.max(1, math.max(claimed, self:vendorFloor(id)) * qty * DEPOSIT)
+  return math.floor(unit * qty * (1 - Pricing.CUT) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
 function Pricing:owned(id)
@@ -139,7 +168,7 @@ end
 
 -- The sale your own units would have made, and never nothing.
 function Pricing:saleValue(id, qty)
-  local vendor = (self:vendor(id) or 0) * qty
+  local vendor = self:vendorFloor(id) * qty
   local unit = self:sell(id)
   if not unit then
     -- One absurd listing must not set the value, so the usual price caps it.

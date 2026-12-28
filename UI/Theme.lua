@@ -178,7 +178,74 @@ function Theme.nameColor(text, itemID)
   text:SetTextColor(r, g, b)
 end
 
+local function hideTooltip(owner)
+  if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+end
+
+-- Coinwise's prices for one unit, with the total for `qty` where it stays short.
+local function addPrices(itemID, qty)
+  local P = ns.App.pricing()
+  GameTooltip:AddLine(" ")
+  -- A refused item has a vendor price of 0.
+  local vendor = P:vendor(itemID)
+  if vendor == 0 then
+    GameTooltip:AddLine("Vendors do not buy this", Theme.rgb("warn"))
+  elseif vendor and not P:vendorProven(itemID) then
+    GameTooltip:AddLine("Vendor price " .. Theme.money(vendor) .. ", not confirmed", Theme.rgb("warn"))
+  elseif vendor then
+    local price = Theme.money(vendor)
+    if qty > 1 then price = price .. ", " .. Theme.money(vendor * qty) .. " for " .. qty end
+    GameTooltip:AddDoubleLine("Vendor pays", price)
+  end
+
+  local low, scanned = P:low(itemID), P.market.lastScan
+  local gear = not P:commodity(itemID)
+  if low then
+    local price = Theme.money(low)
+    if qty > 1 and not gear then
+      local cost, filled = ns.Ladder.take(P.market.latest[itemID].tiers, qty)
+      if filled == qty then price = price .. ", " .. Theme.money(cost) .. " to buy " .. qty end
+    end
+    GameTooltip:AddDoubleLine("Auction house now", price)
+    if gear then GameTooltip:AddLine("The auction price is the cheapest of any variant.") end
+  elseif scanned then
+    GameTooltip:AddLine("Not listed at the last scan")
+  else
+    GameTooltip:AddLine("No scan yet")
+  end
+  local usual = P:usual(itemID)
+  if usual then
+    local days = usual.n .. (usual.n == 1 and " day" or " days")
+    GameTooltip:AddDoubleLine("Usual price", Theme.money(usual.mid) .. " over " .. days)
+  end
+  if scanned then
+    local age, color = Theme.age()
+    GameTooltip:AddLine(age, Theme.rgb(color))
+  end
+end
+
+-- The game's item tooltip with Coinwise's prices under it. The owner is an icon or a row that has one.
+local function showTooltip(owner)
+  local icon = owner.icon or owner
+  if not icon.itemID then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  -- The last argument leaves out the game's sell price, which can be wrong; the vendor line replaces it.
+  GameTooltip:SetHyperlink("item:" .. icon.itemID, nil, nil, true)
+  addPrices(icon.itemID, icon.qty or 1)
+  GameTooltip:Show()
+end
+
+local function hover(region)
+  -- The client calls this while the tooltip is up, which also brings in data that arrives late.
+  region.UpdateTooltip = showTooltip
+  region:SetScript("OnEnter", showTooltip)
+  region:SetScript("OnLeave", hideTooltip)
+  region:SetScript("OnHide", hideTooltip)
+end
+
 local function setItem(icon, itemID, qty)
+  if icon.itemID ~= itemID then hideTooltip(icon) end
+  icon.itemID, icon.qty = itemID, qty
   local file, quality
   if itemID then file, quality = track(itemID) end
   icon.art:SetTexture(file or QUESTION)
@@ -212,6 +279,10 @@ function Theme.icon(parent, size)
   icon.count:ClearAllPoints()
   icon.count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -3, 3)
   icon.SetItem, icon.SetCoin = setItem, setCoin
+  hover(icon)
+  -- Hover only: clicks and drags go on to what is under the icon.
+  icon:SetMouseClickEnabled(false)
+  icon:SetMouseMotionEnabled(true)
   return icon
 end
 
@@ -224,9 +295,19 @@ function Theme.figures(play)
   return spend, spend + profit, profit
 end
 
--- What an auction sale loses on the way; nil for a sale to a vendor.
+local function vendorSale(play)
+  return play.confidence == "vendor" or play.confidence == "listing"
+end
+
+-- True for a sale to a vendor who has never been seen to pay for this item.
+function Theme.unconfirmed(P, play)
+  return vendorSale(play) and not P:vendorProven(play.itemID)
+end
+
+-- What an auction sale loses on the way, or what a vendor sale still has to show.
 local function saleNote(play)
-  if play.confidence == "vendor" or play.confidence == "listing" then return nil end
+  if Theme.unconfirmed(ns.App.pricing(), play) then return "The vendor price is not confirmed." end
+  if vendorSale(play) then return nil end
   local gross, cut = play.sum[1].copper, play.sum[2].copper
   local back = play.cash + (play.ownedCost or 0) + play.gain
   if back == gross + cut then return "After the 5% cut." end
@@ -473,6 +554,9 @@ function Theme.list(parent, width, rowHeight, count, build, fill)
     Theme.place(row, frame, 0, (i - 1) * (rowHeight + 6))
     Theme.surface(row, "card", "line")
     build(row, width)
+    -- The whole row shows its item's tooltip, the icon included.
+    hover(row)
+    row.icon:SetMouseMotionEnabled(false)
     list.rows[i] = row
   end
 
@@ -485,7 +569,9 @@ function Theme.list(parent, width, rowHeight, count, build, fill)
         row.item = item
         local selected = item.key == list.selected
         Theme.highlight(row, selected and "accent" or "line", selected and 2 or 1)
+        local before = row.icon.itemID
         fill(row, item)
+        if row.icon.itemID ~= before then hideTooltip(row) end
       end
     end
     local hidden = #list.items - count

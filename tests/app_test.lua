@@ -18,7 +18,7 @@ test("nothing derived is saved", function()
   for key in pairs(CoinwiseDB) do keys[#keys + 1] = key end
   table.sort(keys)
   eq(keys, { "chars", "customFarms", "farms", "items", "markets", "merchants", "observed", "reminders", "settings",
-    "version" })
+    "vendorSeen", "version" })
 end)
 
 test("App.plays passes the custom farms along with the starter list", function()

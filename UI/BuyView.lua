@@ -11,8 +11,8 @@ local w = { tiers = {}, skips = {} }
 -- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done"; item is the list entry it
 -- was started from and money the gold it was planned with.
 local buying = {}
--- A purchase whose outcome is unknown: {itemID=, text=, seen=}. Outlives the window.
-local unknown
+-- Purchases whose outcome is unknown: itemID to {text=, seen=}. Outlives the window.
+local unknown = {}
 
 -- A confirmed purchase cannot be taken back, so its state stays until the server answers.
 local function reset()
@@ -38,6 +38,7 @@ end
 -- What the purchase is for, in a few words.
 local function purpose(P, play)
   if play.kind == "flip" then return "To resell" end
+  if Theme.unconfirmed(P, play) and play.kind == "vendorflip" then return "For a vendor, price not confirmed" end
   if play.kind == "vendorflip" then return "To sell to a vendor" end
   return "For " .. Theme.name(P, play.itemID)
 end
@@ -81,11 +82,13 @@ local function clickMain()
     buying.stage = "confirming"
     local ok, text = ns.Buyer.confirm(w.quoted)
     if not ok and buying.stage == "confirming" then buying.stage, w.message = text and "quoted", text end
-  elseif not buying.stage and unknown and unknown.itemID == itemID and not unknown.seen then
-    unknown.seen = true
+  elseif not buying.stage and unknown[itemID] and not unknown[itemID].seen then
+    unknown[itemID].seen = true
   elseif not buying.stage then
     w.message = nil
-    if unknown and unknown.itemID ~= itemID then unknown = nil end
+    for id, entry in pairs(unknown) do
+      if entry.seen then unknown[id] = nil end
+    end
     buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting",
       item = item, money = w.cash }
     local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit)
@@ -172,12 +175,11 @@ local function buildBuy(page, width, height, redraw)
 
   w.status = Theme.text(panel, 15, "secondary", detail, true)
   w.status:SetMaxLines(3)
-  w.statusWidth = detail
+  w.mail = Theme.text(panel, 15, "warn", detail - 100, true)
   w.dismiss = Theme.button(page, 90, 34, "control", "Dismiss", function()
-    unknown = nil
+    unknown = {}
     request()
   end)
-  w.dismiss:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 74)
   w.main = Theme.button(panel, detail - 118, 48, "accent", "", clickMain)
   w.main:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 18)
   w.second = Theme.button(panel, 110, 48, "control", "Next item", clickSecond)
@@ -312,7 +314,7 @@ local function drawButtons(item)
     label, active = "Buying...", false
   elseif stage == "done" then
     label, active = "Bought", false
-  elseif unknown and unknown.itemID == itemID and not unknown.seen then
+  elseif unknown[itemID] and not unknown[itemID].seen then
     label = "I checked my mail"
   end
   if not open then label, active = "Open the auction house to buy", false end
@@ -336,7 +338,7 @@ local function drawDetail(P, item)
   flow.y = math.max(60, top + name + (deal and 21 or 0)) + 12
   local aim = "Buy " .. buy.qty .. " to resell. "
   if play.kind == "vendorflip" then
-    aim = "Buy " .. buy.qty .. " to sell to a vendor. "
+    aim = "Buy " .. buy.qty .. (Theme.unconfirmed(P, play) and " to try at a vendor. " or " to sell to a vendor. ")
   elseif play.recipeID then
     aim = "Buy " .. buy.qty .. " to craft " .. play.qty .. " " .. Theme.name(P, play.itemID) .. ". "
   end
@@ -357,13 +359,17 @@ local function drawDetail(P, item)
   w.sure:SetText(Theme.coins(play.sure))
   local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +
     (note == "" and 0 or w.note:GetStringHeight() + 6) + w.sure:GetStringHeight()
-  local statusTop = w.detailHeight - 74 - math.max(18, w.status:GetStringHeight())
-  local room = math.floor((statusTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
+  -- From the buttons upwards: the status of this purchase, then the mail notice.
+  local said = w.status:IsShown()
+  local statusTop = w.detailHeight - 74 - (said and math.max(18, w.status:GetStringHeight()) or 0)
+  local mailTop = statusTop
+  if w.mail:IsShown() then mailTop = statusTop - (said and 6 or 0) - math.max(34, w.mail:GetStringHeight()) end
+  local room = math.floor((mailTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
   local least = math.min(TIERS, math.max(LEAST_TIERS, used))
   local extra = math.max(0, math.min(least, #tiers) - room) * TIER_HEIGHT
   ns.AuctionView.stretch(extra)
   w.detail:SetHeight(w.detailHeight + extra)
-  statusTop = statusTop + extra
+  statusTop, mailTop = statusTop + extra, mailTop + extra
   drawTiers(tiers, buy, math.max(least, room))
   local usual = P:usual(buy.itemID)
   w.usual:SetText(usual and ("Usually " .. Theme.shortMoney(usual.mid) .. ", " .. usual.n .. " days") or
@@ -375,6 +381,8 @@ local function drawDetail(P, item)
   flow.say(w.note, note)
   flow.put(w.sure, w.sure:GetStringHeight())
   Theme.place(w.status, w.detail, 0, statusTop)
+  Theme.place(w.mail, w.detail, 0, mailTop)
+  Theme.place(w.dismiss, w.detail, w.detail:GetWidth() - 90, mailTop)
   drawButtons(item)
 end
 
@@ -392,6 +400,15 @@ local function drawSkips(P, skips)
       y = bottom + 4
     end
   end
+end
+
+-- Every unknown purchase not yet cleared, each under its item's name.
+local function mailNotice(P)
+  local lines = {}
+  for _, itemID in ipairs(ns.Stats.sortedKeys(unknown)) do
+    lines[#lines + 1] = Theme.name(P, itemID) .. ": " .. unknown[itemID].text
+  end
+  return lines[1] and table.concat(lines, "\n")
 end
 
 local function drawBuy()
@@ -419,20 +436,25 @@ local function drawBuy()
 
   w.detail:SetShown(current ~= nil)
   w.none:SetShown(current == nil)
-  w.dismiss:SetShown(unknown ~= nil)
-  w.status:SetWidth(unknown and w.statusWidth - 100 or w.statusWidth)
+  local mail = mailNotice(P)
+  w.dismiss:SetShown(mail ~= nil)
+  w.mail:SetText(mail or "")
+  w.mail:SetShown(mail ~= nil)
   if current then
-    local note = w.message or unknown and unknown.text
+    local note = w.message
     local _, color = Theme.age()
     if not note and color == "warn" then note = "These prices are old. Scan again before you buy." end
+    w.status:SetShown(note ~= nil or mail == nil)
     w.status:SetText(note or "You confirm the total before paying.")
     Theme.color(w.status, not note and "secondary" or buying.stage == "done" and "text" or "warn")
     return drawDetail(P, current)
   end
+  -- Without a detail panel the button keeps its place in the corner and the notice is part of this text.
+  Theme.place(w.dismiss, w.detail, w.detail:GetWidth() - 90, w.detailHeight - 108)
   if not P.market.lastScan then return w.none:SetText("Scan at the auction house first.") end
   local text = "Nothing is worth buying at these prices."
-  local note = w.message or unknown and unknown.text
-  if note then text = note .. " " .. text end
+  if mail then text = mail .. "\n" .. text end
+  if w.message then text = w.message .. " " .. text end
   if not next(ns.App.char().recipes) then
     text = text .. " Open your profession window once so Coinwise can read your recipes."
   end
@@ -465,7 +487,7 @@ end)
 ns.Events.listen("BUY_FAILED", function(itemID, text, lost)
   if buying.itemID ~= itemID then return end
   if lost then
-    unknown = { itemID = itemID, text = text }
+    unknown[itemID] = { text = text }
   else
     w.message = text
   end

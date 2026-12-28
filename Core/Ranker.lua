@@ -3,6 +3,9 @@ local _, ns = ...
 local Ranker = {}
 ns.Ranker = Ranker
 
+-- One-unit tests of unproven vendor prices go below everything else, and only a few of them.
+local TESTS = 3
+
 local function better(a, b)
   if not a then return b end
   if not b then return a end
@@ -18,10 +21,12 @@ end
 function Ranker.plays(args)
   local P, char = args.P, args.char or {}
   local limit = args.minutes and args.minutes * 60
-  local first, ranked = {}, {}
+  local first, ranked, tests = {}, {}, {}
 
   local function add(list, play)
-    if play and (not limit or play.seconds <= limit) then list[#list + 1] = play end
+    if not play or (limit and play.seconds > limit) then return end
+    if play.test then list = tests end
+    list[#list + 1] = play
   end
 
   local opts = { seconds = limit }
@@ -30,7 +35,13 @@ function Ranker.plays(args)
     if recipe.cooldown then
       add(first, ns.Deals.cooldown(P, recipe, (char.cooldowns or {})[recipeID], args.now))
     else
-      add(ranked, better(ns.Deals.craft(P, recipe, opts), ns.Deals.craftVendor(P, recipe, opts)))
+      local auction, vendor = ns.Deals.craft(P, recipe, opts), ns.Deals.craftVendor(P, recipe, opts)
+      if vendor and vendor.test then
+        add(ranked, auction)
+        add(ranked, vendor)
+      else
+        add(ranked, better(auction, vendor))
+      end
     end
   end
 
@@ -38,7 +49,7 @@ function Ranker.plays(args)
   for itemID in pairs(P.market.latest) do
     local flip, vendorFlip = ns.Deals.flip(P, itemID), ns.Deals.vendorFlip(P, itemID)
     if flip and vendorFlip then
-      add(ranked, vendorFlip.gain >= flip.gain and vendorFlip or flip)
+      add(ranked, not vendorFlip.test and vendorFlip.gain >= flip.gain and vendorFlip or flip)
     else
       add(ranked, flip or vendorFlip)
     end
@@ -62,6 +73,8 @@ function Ranker.plays(args)
     return a.id < b.id
   end)
   table.sort(ranked, byGph)
+  table.sort(tests, byGph)
+  for i = 1, math.min(TESTS, #tests) do ranked[#ranked + 1] = tests[i] end
   return { first = first, ranked = ranked, worthTrying = worthTrying }
 end
 

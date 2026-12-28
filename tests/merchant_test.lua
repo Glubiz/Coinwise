@@ -40,3 +40,80 @@ test("a secret NPC GUID records nothing", function()
   m.fire("MERCHANT_SHOW")
   eq(ns.App.db.merchants, {})
 end)
+
+local function sell(m, id, price, qty)
+  m.buyback[#m.buyback + 1] = { id = id, price = price, qty = qty }
+  m.fire("MERCHANT_UPDATE")
+end
+
+test("a sale proves the price paid per unit, and the newest observation wins", function()
+  local ns, m = ready()
+  m.fire("MERCHANT_SHOW")
+  sell(m, 5530, 500, 5)
+  eq({ ns.App.db.vendorSeen[5530], ns.App.pricing():vendor(5530), #m.messages.DATA_CHANGED }, { 100, 100, 1 })
+  m.slots[1] = { itemID = 5530 }
+  C_Container.UseContainerItem(0, 1)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  eq(ns.App.pricing():vendorRefused(5530), true)
+  sell(m, 5530, 500, 5)
+  eq(ns.App.pricing():vendorProven(5530), true)
+end)
+
+test("buying, mail money and earlier sales prove nothing", function()
+  local ns, m = ready()
+  m.buyback = { { id = 7, price = 50, qty = 1 } }
+  m.fire("MERCHANT_SHOW")
+  m.money = m.money - 500
+  m.fire("PLAYER_MONEY")
+  m.fire("MERCHANT_UPDATE")
+  m.fire("MERCHANT_CLOSED")
+  m.money = m.money + 9000
+  m.fire("PLAYER_MONEY")
+  m.buyback[2] = { id = 8, price = 50, qty = 1 }
+  m.fire("MERCHANT_UPDATE")
+  eq(ns.App.db.vendorSeen, {})
+end)
+
+test("a refusal is recorded only for an item that can be identified", function()
+  local ns, m = ready()
+  m.slots[1] = { itemID = 7 }
+  m.fire("MERCHANT_SHOW")
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  C_Container.UseContainerItem(0, 1)
+  m.advance(10)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  C_Container.UseContainerItem(0, 1)
+  m.fire("UI_ERROR_MESSAGE", 1, "You cannot sell items to this merchant")
+  eq(ns.App.db.vendorSeen, {})
+  -- Dragged onto the merchant after a while.
+  C_Container.PickupContainerItem(0, 1)
+  m.advance(10)
+  PickupMerchantItem(0)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  eq(ns.App.db.vendorSeen, { [7] = 0 })
+  m.cursor = 8
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  eq(ns.App.db.vendorSeen[8], 0)
+end)
+
+test("a bag item without value is refused", function()
+  local ns, m = ready()
+  m.slots = { { itemID = 3 }, { itemID = 4, hasNoValue = true } }
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(ns.App.db.vendorSeen, { [4] = 0 })
+end)
+
+test("a loaded item whose tooltip has no sell price is not offered to a vendor", function()
+  local ns, m = ready()
+  for id = 1, 2 do
+    m.itemInfo[id] = { name = "Thing " .. id }
+    ns.App.db.items[id] = { name = "Thing " .. id, vendor = 500 }
+  end
+  m.tooltips[2] = { { type = 0 } }
+  local P = ns.App.pricing()
+  eq(m.count("GetItemByID"), 0)
+  -- Before any tooltip has shown a sell price, a missing one says nothing.
+  eq(P:vendorSellable(2), true)
+  eq({ P:vendorSellable(1), P:vendorSellable(2), P:vendorSellable(2) }, { true, false, false })
+  eq({ P:vendor(2), m.count("GetItemByID") }, { 0, 3 })
+end)

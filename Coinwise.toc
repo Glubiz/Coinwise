@@ -21,6 +21,7 @@ Core\Ranker.lua
 Core\Scout.lua
 
 Data\VendorGoods.lua
+Data\VendorRefused.lua
 Data\Farms.lua
 
 Services\Events.lua

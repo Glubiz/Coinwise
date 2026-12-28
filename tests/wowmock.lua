@@ -50,6 +50,7 @@ local function install(m)
   _G.issecretvalue = function(v) return type(v) == "table" and v.secret == true end
 
   _G.hooksecurefunc = function(object, name, hook)
+    if type(object) == "string" then object, name, hook = _G, object, name end
     local original = object[name]
     object[name] = function(...)
       original(...)
@@ -91,6 +92,24 @@ local function install(m)
     ConfirmCommoditiesPurchase = function(id, qty) call("ConfirmCommoditiesPurchase", id, qty) end,
     CancelCommoditiesPurchase = function() call("CancelCommoditiesPurchase") end,
     GetQuoteDurationRemaining = function() return m.quoteSeconds end,
+  }
+
+  _G.C_Container = {
+    GetContainerNumSlots = function(bag) return bag == 0 and #m.slots or 0 end,
+    GetContainerItemInfo = function(_, slot) return m.slots[slot] end,
+    UseContainerItem = function() end,
+    PickupContainerItem = function() end,
+  }
+  _G.PickupMerchantItem = function() end
+  _G.GetCursorInfo = function() if m.cursor then return "item", m.cursor end end
+  _G.ERR_VENDOR_NOT_INTERESTED = "The merchant doesn't want that item."
+  _G.GetNumBuybackItems = function() return #m.buyback end
+  _G.GetBuybackItemInfo = function(i) return "x", nil, m.buyback[i].price, m.buyback[i].qty end
+  _G.C_TooltipInfo = {
+    GetItemByID = function(id)
+      call("GetItemByID", id)
+      return { lines = m.tooltips[id] or { { type = 11 } } }
+    end,
   }
 
   _G.C_Spell = { GetSpellInfo = function(id) return m.spells[id] end }
@@ -159,7 +178,7 @@ local function install(m)
   _G.IsInInstance = function() return m.instance end
   _G.GetSubZoneText = function() return m.subzone end
 
-  _G.Enum = { UIMapType = { Zone = 3 } }
+  _G.Enum = { UIMapType = { Zone = 3 }, TooltipDataLineType = { SellPrice = 11 } }
   _G.C_Map = {
     GetBestMapForUnit = function() return m.mapID end,
     GetMapInfo = function(id) return { mapID = id, name = m.zones[id] } end,
@@ -197,7 +216,10 @@ local function install(m)
 
   _G.GetMerchantNumItems = function() return #m.goods end
   _G.GetMerchantItemID = function(i) return m.goods[i].itemID end
-  _G.C_MerchantFrame = { GetItemInfo = function(i) return m.goods[i] end }
+  _G.C_MerchantFrame = {
+    GetItemInfo = function(i) return m.goods[i] end,
+    GetBuybackItemID = function(i) return m.buyback[i].id end,
+  }
 end
 
 -- Loads the addon into a fresh namespace and logs in. opts.saved is CoinwiseDB.
@@ -208,7 +230,7 @@ function Mock.boot(opts)
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
-    guildWindow = false, bags = {}, spells = {}, icons = {}, quality = {}, colorblind = false }
+    guildWindow = false, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
   install(m)
   _G.CoinwiseDB = opts.saved
   _G.AuctionHouseFrame = nil
@@ -216,6 +238,7 @@ function Mock.boot(opts)
   local paths = {}
   for _, name in ipairs(CORE) do paths[#paths + 1] = "Core/" .. name .. ".lua" end
   paths[#paths + 1] = "Data/VendorGoods.lua"
+  paths[#paths + 1] = "Data/VendorRefused.lua"
   for _, name in ipairs(SERVICES) do paths[#paths + 1] = "Services/" .. name .. ".lua" end
   local ns = _G.load(paths)
 
