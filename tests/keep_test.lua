@@ -161,7 +161,7 @@ test("crafting refuses to use up kept materials", function()
   m.fire("TRADE_SKILL_SHOW")
   m.bags[10] = 6
   ns.App.char().keep = { items = { [10] = 2 } }
-  eq({ ns.Professions.craft(1, 2) }, { false, "That would use items you keep back." })
+  eq({ ns.Professions.craft(1, 2) }, { false, "That would use items you keep back or pinned." })
   eq(m.count("CraftRecipe"), 0)
   eq(ns.Professions.craft(1, 1), true)
   ns.App.char().keep.items[10] = nil

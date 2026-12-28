@@ -285,14 +285,7 @@ function Theme.icon(parent, size)
   return icon
 end
 
--- What a play costs, returns and earns, rounded so that the shown figures add up. Own materials count as spent.
-function Theme.figures(play)
-  local spend, profit = play.cash + (play.ownedCost or 0), play.gain
-  if spend + profit >= 10000 then
-    spend, profit = math.floor((spend + 50) / 100) * 100, math.floor((profit + 50) / 100) * 100
-  end
-  return spend, spend + profit, profit
-end
+Theme.figures = ns.Pin.figures
 
 local function vendorSale(play)
   return play.confidence == "vendor" or play.confidence == "listing"

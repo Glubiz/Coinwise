@@ -115,6 +115,13 @@ function View.show(itemID, playID)
   showTab(1)
 end
 
+function View.showTitle(title)
+  View.open()
+  for i, tab in ipairs(View.tabs) do
+    if tab.title == title then showTab(i) end
+  end
+end
+
 function View.toggle()
   if window and window:IsShown() then
     ns.App.db.settings.auctionClosed = true

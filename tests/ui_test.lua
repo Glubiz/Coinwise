@@ -5,7 +5,7 @@ local Mock = dofile("tests/wowmock.lua")
 
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
-local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
+local UI = { "Theme", "Panel", "PinView", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
   "ProfitView", "KeepView", "TrackerBar", "MinimapButton" }
 
 -- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
@@ -210,6 +210,40 @@ end
 local function has(window, needle)
   if allText(window):find(needle, 1, true) then return end
   error("missing " .. needle .. " in:\n" .. allText(window), 2)
+end
+
+-- Everything the panel can tell: what it shows, what pointing at it shows and, given `m`, the folded away options.
+local function told(window, m)
+  local parts = {}
+  local function read()
+    parts[#parts + 1] = allText(window)
+    for _, r in ipairs(regions) do
+      if r.lines and within(r, window) and visible(r) then
+        for _, line in ipairs(r.lines) do parts[#parts + 1] = plain(line) end
+      end
+    end
+  end
+  read()
+  local function press(label)
+    for _, r in ipairs(regions) do
+      if r.kind == "Button" and r.label and within(r, window) and visible(r) and r.label.text:find(label) then
+        r.scripts.OnClick(r)
+        m.wait()
+        return true
+      end
+    end
+  end
+  if m and press("%d+ more option") then
+    read()
+    press("Back to the plan")
+  end
+  return table.concat(parts, "\n")
+end
+
+local function tells(window, needle, m)
+  local text = told(window, m)
+  if text:find(needle, 1, true) then return end
+  error("missing " .. needle .. " in:\n" .. text, 2)
 end
 
 local function overlap(a, b, window)
@@ -585,12 +619,11 @@ test("options and cooldowns name the gold you pay, not the value of what you hav
   -- Dear stock, so that counting it as spent would show.
   ns.App.db.items[1].vendor = 900
   open(ns, m)
-  has(panel(), ", spend 50s")
-  has(panel(), ", uses only what you have")
-  has(panel(), "of materials you have. You pay nothing.")
-  for _, s in ipairs(strings(panel())) do
-    assert(not plain(s.text):find("spend 1g") and not plain(s.text):find("spend 90s"), plain(s.text))
-  end
+  tells(panel(), ", spend 50s", m)
+  tells(panel(), ", uses only what you have", m)
+  tells(panel(), "of materials you have. You pay nothing.", m)
+  local text = told(panel(), m)
+  assert(not text:find("spend 1g") and not text:find("spend 90s"), text)
   layout(panel(), "outlay")
 end)
 
@@ -610,11 +643,11 @@ test("the figures say what an auction sale loses, and claim no cut for a vendor 
     end
   end
   assert(vendor > 0, "a vendor sale was shown")
-  has(panel(), cut)
+  tells(panel(), cut)
 
   ns, m = boot()
   vendorDeal(ns, m, 1000)
-  eq(allText(panel()):find("5% cut", 1, true), nil)
+  eq(told(panel(), m):find("5% cut", 1, true), nil)
 end)
 
 test("shopping instructions and used price steps are never cut off", function()
@@ -733,11 +766,11 @@ test("spend and profit add up to what comes back, for every kind of play", funct
     seen[play.kind] = true
     if (play.ownedCost or 0) > 0 then
       seen.owned = true
-      has(window, "of materials you have. You pay " .. ns.Format.money(play.cash))
+      tells(window, "of materials you have. You pay " .. ns.Format.money(play.cash))
     end
     if (play.vendorCost or 0) > 0 then
       seen.vendor = true
-      has(window, "to a vendor.")
+      tells(window, "to a vendor.")
     end
   end
   local function everyPlay(prepare)
@@ -1732,8 +1765,8 @@ test("a plan on an unconfirmed vendor price is never worded as a sure sale", fun
   has(panel(), "Test first: buy 1 x")
   has(panel(), "Buy it")
   has(panel(), "Vendor price 2s each, not confirmed")
-  has(panel(), "The vendor price is not confirmed.")
-  has(panel(), ", vendor price not confirmed")
+  tells(panel(), "The vendor price is not confirmed.")
+  tells(panel(), ", vendor price not confirmed", m)
   eq(allText(panel()):find("Vendor pays", 1, true), nil)
   has(auction(), "For a vendor, price not confirmed")
   has(auction(), "Buy 1 to try at a vendor.")
@@ -2120,7 +2153,7 @@ test("the tracker splits coins from loot on one line and counts what has no pric
   ns.Panel.toggle()
   click(panel(), "Farming")
   m.wait()
-  has(panel(), "loot about")
+  tells(panel(), "loot about")
   click(panel(), "Start")
   local bar = named("CoinwiseTracker")
   ns.LootTracker.session:money(40000)
@@ -2339,12 +2372,20 @@ test("Ready now lists three ready cooldowns, says how many more, and to log in",
   m.fire("BAG_UPDATE_DELAYED")
   ns.Panel.toggle()
   m.wait()
-  for _, text in ipairs({ "Ready now", "Altname1: Mooncloth", "Log in to Altname1.", "Altname3: Mooncloth",
-    "3 more", "Keep back" }) do
+  for _, text in ipairs({ "Altname1: Mooncloth", "Ready now. Log in to Altname1.", "5 more", "Keep back" }) do
     has(panel(), text)
   end
-  assert(not allText(panel()):find("Altname4", 1, true), "only three rows")
+  assert(not allText(panel()):find("Altname2", 1, true), "one row")
   layout(panel(), "ready now")
+  click(panel(), "5 more")
+  m.wait()
+  for _, text in ipairs({ "Altname5: Mooncloth", "Use your Salt Shaker.", "Show less" }) do
+    has(panel(), text)
+  end
+  layout(panel(), "ready now opened")
+  click(panel(), "Show less")
+  m.wait()
+  assert(not allText(panel()):find("Altname2", 1, true), "closed again")
   market.latest[1] = nil
   ns.Events.fire("DATA_CHANGED")
   m.wait()
@@ -2353,4 +2394,206 @@ test("Ready now lists three ready cooldowns, says how many more, and to log in",
   click(panel(), "Farming")
   m.wait()
   assert(not allText(panel()):find("Ready now", 1, true), "town only")
+end)
+
+local function tallest(m, label)
+  m.wait()
+  assert(panel().h <= 700, label .. " is " .. panel().h .. " high")
+  layout(panel(), label)
+end
+
+-- Longest names, two cooldowns of this character, five others, a half full limit and a message.
+local function crowded()
+  local ns, m = boot()
+  fill(ns, m)
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  local char = ns.App.char()
+  char.professions = {}
+  for id = 101, 102 do
+    char.recipes[id] = { id = id, name = "R", itemID = id - 100 + (id == 101 and 0 or 1), min = 1, max = 1,
+      reagents = { { 5, 1 } }, cooldown = true }
+  end
+  for i = 1, 5 do
+    db.chars["Realm-Altnamewithaverylongname" .. i] = { realm = "Realm", faction = "Horde", professions = {},
+      cooldowns = {}, recipes = { [18560] = { id = 18560, itemID = 1, min = 1, reagents = { { 5, 1 } }, cooldown = true } } }
+  end
+  market.lastScan = m.now - 86400
+  m.money = 90000000000
+  return ns, m
+end
+
+test("the panel fits the screen with the longest texts, in town, farming and paused", function()
+  local ns, m = crowded()
+  ns.Panel.toggle()
+  tallest(m, "town")
+  local more = assert(button(panel(), "%d+ more"), "cooldowns folded")
+  more.scripts.OnClick(more)
+  tallest(m, "town, cooldowns open")
+  click(panel(), "Show less")
+  m.wait()
+  ns.App.char().keep = { gold = m.money, items = {} }
+  ns.Events.fire("DATA_CHANGED")
+  tallest(m, "town, all kept")
+  ns.App.char().keep = nil
+  ns.Events.fire("DATA_CHANGED")
+  for key = 1, 3 do
+    ns.App.db.farms[ns.FarmData[key].key] = { runs = 3, seconds = 3600, kills = 200, money = 30000000,
+      loot = { [1] = 100 } }
+  end
+  ns.App.db.settings.minutes = 120
+  click(panel(), "Farming")
+  tallest(m, "farming")
+  click(panel(), "In town")
+  m.wait()
+  click(panel(), "Pin this plan")
+  m.wait()
+  click(panel(), "Pause")
+  tallest(m, "paused")
+  click(panel(), "Farming")
+  tallest(m, "paused farming")
+end)
+
+local function tailor(ns, m, reagents)
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  local today = ns.App.day()
+  local function put(id, each, name)
+    db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 500, tiers = { { each, 500 } } }
+    for ago = 0, 5 do ns.History.record(market.history, id, today - ago, each, 500) end
+  end
+  put(3, 400000, LONG)
+  market.sales[3] = { { t = m.now - 60, count = 40, gross = 0 } }
+  local recipe = { id = 100, name = "R", profession = "Alchemy", itemID = 3, min = 1, max = 1, reagents = {} }
+  for i = 1, reagents do
+    put(3 + i, 100, LONG .. " part " .. i)
+    recipe.reagents[i] = { 3 + i, 2 }
+  end
+  ns.App.char().professions = { Alchemy = 300 }
+  ns.App.char().recipes[100] = recipe
+  market.lastScan = m.now
+  m.money = 90000000000
+end
+
+local function step(label)
+  for _, r in ipairs(regions) do
+    if r.kind == "FontString" and plain(r.text):find(label, 1, true) and visible(r) and within(r, panel()) then
+      return r.parent
+    end
+  end
+  error("no step " .. label .. " in:\n" .. allText(panel()), 2)
+end
+
+test("a pinned plan replaces the panel, step by step, until Done opens Profit", function()
+  local ns, m = boot()
+  tailor(ns, m, 2)
+  ns.Panel.toggle()
+  m.wait()
+  click(panel(), "Pin this plan")
+  m.wait()
+  local crafts = ns.App.char().pin.qty
+  for _, text in ipairs({ "Your plan", "Craft " .. crafts .. " x " .. LONG, "Buy " .. 2 * crafts .. " x",
+    "Collect it from the mail", "List them for", "Prices are checked again before you buy anything.", "Unpin",
+    "Pause" }) do
+    has(panel(), text)
+  end
+  eq(button(panel(), "Scan"), nil)
+  eq(button(panel(), "In town"), nil)
+  tallest(m, "pinned, buy, closed")
+  assert(button(panel(), "Go to the auction house"))
+  m.openAH()
+  tallest(m, "pinned, buy, open")
+  click(panel(), "Show what to buy")
+  m.wait()
+  has(auction(), "Your pinned plan")
+  eq(button(auction(), "Pin this plan"), nil)
+  layout(auction(), "pinned buy")
+  -- Nothing is bought by pinning or by following the step.
+  eq(m.count("StartCommoditiesPurchase"), 0)
+  click(auction(), "Buy %d+ for")
+  eq(m.count("StartCommoditiesPurchase"), 1)
+  local call = m.calls[#m.calls]
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 100 * call[3])
+  m.wait()
+  click(auction(), "Confirm ")
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  m.wait()
+  ns.Events.fire("BUY_DONE", 5, 2 * crafts, 200 * crafts)
+  tallest(m, "pinned, mail")
+  click(panel(), "Go to a mailbox")
+  m.wait()
+  has(panel(), "Open any mailbox and take it.")
+  tallest(m, "pinned, mail message")
+  m.bags[4], m.bags[5] = 2 * crafts, 2 * crafts
+  m.fire("BAG_UPDATE_DELAYED")
+  tallest(m, "pinned, craft")
+  click(panel(), "Craft")
+  m.wait()
+  has(panel(), "Open Alchemy first")
+  for _ = 1, crafts do m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 100) end
+  m.bags[4], m.bags[5], m.bags[3] = 0, 0, crafts
+  m.fire("BAG_UPDATE_DELAYED")
+  tallest(m, "pinned, sell")
+  click(panel(), "Show in auction house")
+  m.wait()
+  local box
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and r.parent == step("List them for") and r.w == 24 then box = r end
+  end
+  box.scripts.OnClick(box)
+  tallest(m, "pinned, done")
+  has(panel(), "Done. See how it went in Profit.")
+  click(panel(), "Show Profit")
+  m.wait()
+  eq(ns.App.char().pin, nil)
+  has(auction(), "Profit")
+  has(panel(), "In town")
+end)
+
+test("many materials are one step, and a plan that stops paying offers Unpin", function()
+  local ns, m = boot()
+  tailor(ns, m, 4)
+  ns.Panel.toggle()
+  m.wait()
+  click(panel(), "Pin this plan")
+  tallest(m, "pinned, many materials")
+  has(panel(), "Buy 4 materials")
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[4].tiers = { { 9000000, 500 } }
+  ns.Events.fire("DATA_CHANGED")
+  tallest(m, "pinned, no longer pays")
+  has(panel(), "At current prices this no longer pays.")
+  click(panel(), "Unpin")
+  m.wait()
+  eq(ns.App.char().pin, nil)
+end)
+
+test("Price timing does not say to sell what is kept", function()
+  local ns, m = boot()
+  fill(ns, m)
+  m.bags[4] = 10
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  local function pick()
+    for _, row in ipairs(rows(auction())) do
+      if row.item.key == 4 then row.scripts.OnClick(row) end
+    end
+    m.wait()
+  end
+  pick()
+  has(auction(), "Sell yours")
+  has(auction(), "sell near")
+  ns.App.char().keep = { items = { [4] = "all" } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  pick()
+  has(auction(), "Kept")
+  has(auction(), "You keep yours back, so there is nothing to sell.")
+  eq(allText(auction()):find("Sell yours", 1, true), nil)
+  eq(allText(auction()):find("sell near", 1, true), nil)
+  layout(auction(), "kept price timing")
+  -- Free units beyond the kept ones may still be sold.
+  ns.App.char().keep = { items = { [4] = 4 } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "Sell yours")
 end)

@@ -230,6 +230,7 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
       sales = not fields.test }
   end
   fields.owned, fields.ownedCost, fields.vendorCost = basket.owned, basket.ownedCost, basket.vendorCost
+  fields.vendor = basket.vendor
   if fields.confidence == "vendor" and not fields.test and #basket.buys > 0 then
     fields.sure = PAID_BEFORE .. " The material listings may be gone."
   end
@@ -421,6 +422,108 @@ function Deals.vendorFlip(P, itemID)
       { label = "Purchase", copper = -cost } },
     buys = { { itemID = itemID, qty = qty, cost = cost, maxUnit = maxUnit } },
   })
+end
+
+local NO_LONGER = "At current prices this no longer pays."
+
+local function missingPrice(P, itemID)
+  return P:name(itemID) .. " cannot be priced now."
+end
+
+-- What the pinned plan can still do with what is held, without buying.
+local function craftable(pin, recipe, have)
+  local most = ns.Pin.left(pin)
+  local needs = needsFor(recipe, 1)
+  for itemID, per in pairs(needs) do most = math.min(most, math.floor(have(itemID) / per)) end
+  return most
+end
+
+-- What `units` bought now would be relisted at, as a flip prices them.
+local function relist(P, itemID, units, top)
+  local usual, latest = P:usual(itemID), P.market.latest[itemID]
+  if not usual or not P:sell(itemID) then return nil end
+  local unit = P:capped(itemID, usual.mid)
+  for _, tier in ipairs(latest.tiers) do
+    if tier[1] > top then return math.min(unit, tier[1]) end
+  end
+  if P:listed(itemID) > units then return top end
+  return unit
+end
+
+-- The play for what a pinned plan still has to buy, at today's prices and within today's limits. Without one, why
+-- not, and how many crafts what you hold makes.
+function Deals.pinned(P, pin, recipe, have)
+  local itemID = pin.itemID
+  local unit = not pin.toVendor and P:sell(itemID) or nil
+  local price = pin.toVendor and P:vendor(itemID) or nil
+  local bought = ns.Pin.bought(pin, have)
+  local function worth(units)
+    if pin.toVendor then return price * units end
+    return P:net(itemID, unit, units)
+  end
+
+  local basket, units, own, k
+  if recipe then
+    local left = ns.Pin.left(pin)
+    units, k = left * pin.yield, craftable(pin, recipe, have)
+    basket = Deals.shop(P, needsFor(recipe, left))
+  else
+    local material = pin.materials[1]
+    units = ns.Pin.missing(pin, material, have)
+    local latest = P.market.latest[itemID]
+    local cost, filled, top = ns.Ladder.take(latest and latest.tiers, units)
+    if filled == units then
+      basket = { cost = cost, vendorCost = 0, ownedCost = 0, paidCost = 0, vendor = {}, owned = {},
+        buys = { { itemID = itemID, qty = units, cost = cost, maxUnit = top } } }
+      if pin.kind == "flip" then unit = relist(P, itemID, units, top) end
+    end
+  end
+
+  local why, risk
+  local priced = basket and (pin.toVendor and price and price > 0 or unit)
+  if priced then
+    if recipe and k > 0 then own = worth(k * pin.yield) - Deals.shop(P, needsFor(recipe, k)).cost end
+    local cash = basket.cost - basket.ownedCost
+    if not Deals.pays(worth(units) - basket.cost - math.max(0, own or 0), cash > 0 and cash or basket.cost) then
+      why = NO_LONGER
+    elseif cash > P:cash() then
+      why = ns.Keep.nothing(P.money, P.kept) or Deals.NO_GOLD
+    elseif pin.kind == "flip" and P:resalePaused(itemID) then
+      why = Deals.MOVED
+    elseif not pin.toVendor then
+      risk = { units = units, cash = cash, sunk = basket.paidCost, sales = true }
+      if not P:fits(itemID, units, cash, basket.paidCost, true) then why = Deals.blocked(P, cash) end
+    elseif not P:vendorProven(itemID) then
+      -- A vendor nobody has seen pay is a test, with the test's own limit.
+      risk = { units = units, cash = cash, sunk = basket.paidCost, sales = false }
+      if not testFits(P, itemID, units, cash, basket.paidCost) then why = TEST_DEAR end
+    end
+  else
+    why = missingPrice(P, itemID)
+    if not basket then why = "Not enough is listed to finish this now." end
+  end
+  if why then
+    if not bought then return nil, why, k end
+    if recipe and k > 0 then return nil, "Buying more does not pay now. Craft with what you have.", k end
+    return nil, "Buying more does not pay now. See the Sell tab.", 0
+  end
+
+  local gain = worth(units) - basket.cost
+  local sum
+  if pin.toVendor then
+    sum = { vendorRow(P, itemID, price, worth(units)) }
+  else
+    sum = auctionSale(P, itemID, unit, units)
+  end
+  return {
+    id = "pin", kind = pin.kind, recipeID = pin.recipeID, itemID = itemID, qty = recipe and ns.Pin.left(pin) or units,
+    gain = gain, cost = basket.cost, cash = basket.cost - basket.ownedCost, buys = basket.buys, vendor = basket.vendor,
+    owned = basket.owned, ownedCost = basket.ownedCost, vendorCost = basket.vendorCost, sum = sum, cut = P.cut,
+    confidence = pin.toVendor and "vendor" or P:confidence(itemID), seconds = 60, town = true,
+    risk = risk,
+    title = P:name(itemID), reason = "For your pinned plan.",
+    sure = Deals.sure(P, itemID, pin.toVendor and "vendor" or P:confidence(itemID)),
+  }, nil, k
 end
 
 -- What must be priced before buying for a play: what it buys, and what it sells at auction.

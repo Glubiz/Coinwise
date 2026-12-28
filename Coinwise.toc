@@ -24,6 +24,7 @@ Core\Ranker.lua
 Core\Scout.lua
 Core\Seller.lua
 Core\Cooldowns.lua
+Core\Pin.lua
 
 Data\VendorGoods.lua
 Data\VendorRefused.lua
@@ -40,9 +41,11 @@ Services\Merchant.lua
 Services\Waypoint.lua
 Services\DungeonLog.lua
 Services\App.lua
+Services\Pins.lua
 
 UI\Theme.lua
 UI\Panel.lua
+UI\PinView.lua
 UI\MinimapButton.lua
 UI\AuctionView.lua
 UI\BuyView.lua

@@ -64,6 +64,12 @@ local function inMail(itemID)
   return total
 end
 
+App.inMail = inMail
+
+function App.count(itemID)
+  return carried(itemID) + inMail(itemID)
+end
+
 local function holdings(key)
   local all = App.char().holdings
   all[key] = all[key] or {}
@@ -93,12 +99,15 @@ local function lessons()
   return ns.DB.market(App.db, App.marketKey(true))
 end
 
-function App.pricing()
+-- `own` prices the pinned plan itself; everything else leaves its goods alone.
+function App.pricing(own)
+  local keep = App.char().keep
+  if not own then keep = ns.Pins.keep() end
   local key, all = App.marketKey(), App.char().holdings
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
-    money = GetMoney(), keep = App.char().keep,
+    money = GetMoney(), keep = keep,
     vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
@@ -256,6 +265,7 @@ end
 local function listed(auction, qty)
   ns.Holdings.post(holdings(auction.key), auction.itemID, auction.before, qty, time())
   ns.Ledger.post(App.char().profit, auction.itemID, auction.key, qty, auction.price, auction.deposit, time())
+  ns.Events.fire("LISTED", auction.itemID, qty)
 end
 
 local function trim()

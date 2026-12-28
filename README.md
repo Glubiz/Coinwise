@@ -6,6 +6,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - A panel with the best thing to do in town, or farms to run, for 30 minutes, 1 hour or 2 hours.
 - At the auction house: what to buy and why, price history with patterns, and discoveries from your own data.
 - What to do with the goods you hold: list them, wait, lower the price or sell them to a vendor.
+- **Pin this plan**: its steps (buy, collect, craft, sell) stay in the panel and tick themselves. You can tick them by
+  hand too. Pinning buys nothing; each purchase is priced and confirmed as usual.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character.
