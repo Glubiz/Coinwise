@@ -1,0 +1,133 @@
+local _, ns = ...
+
+local Buyer = {}
+ns.Buyer = Buyer
+
+local EXPIRE_SECONDS = 30
+local pending, calling = nil, false
+
+local function call(name, ...)
+  calling = true
+  C_AuctionHouse[name](...)
+  calling = false
+end
+
+local function refuse(itemID, text)
+  ns.Events.fire("BUY_FAILED", itemID, text)
+  return false, text
+end
+
+local function fail(text)
+  local itemID = pending.itemID
+  pending = nil
+  refuse(itemID, text)
+end
+
+-- Call only from OnClick: starting a purchase needs a hardware event.
+function Buyer.start(itemID, qty, maxUnit)
+  if not ns.Scanner.isOpen() then return refuse(itemID, "Open the auction house first.") end
+  if pending and GetTime() - pending.at < EXPIRE_SECONDS then
+    return refuse(itemID, "Finish or cancel the waiting purchase first.")
+  end
+  if ns.Items.commodity(itemID) == false then
+    return refuse(itemID, "This item is sold one auction at a time. Open it in the auction house.")
+  end
+  pending = { itemID = itemID, qty = qty, maxUnit = maxUnit, at = GetTime() }
+  call("StartCommoditiesPurchase", itemID, qty)
+  return true
+end
+
+-- Call only from OnClick.
+function Buyer.confirm()
+  if not pending or not pending.total or pending.confirming then return false end
+  if C_AuctionHouse.GetQuoteDurationRemaining() <= 0 then
+    call("CancelCommoditiesPurchase")
+    fail("The price quote ran out. Try again.")
+    return false
+  end
+  pending.confirming = true
+  pending.at = GetTime()
+  call("ConfirmCommoditiesPurchase", pending.itemID, pending.qty)
+  return true
+end
+
+function Buyer.cancel()
+  if not pending or pending.confirming then return false end
+  pending = nil
+  call("CancelCommoditiesPurchase")
+  return true
+end
+
+function Buyer.openNative(itemID)
+  if not ns.Scanner.isOpen() then return false, "Open the auction house first." end
+  local item = ns.Items.get(itemID)
+  if not item then return false, "The item is still loading. Try again." end
+  if not AuctionHouseFrame or not AuctionHouseFrame:SetSearchText(item.name) then
+    return false, "Switch to the Buy tab first."
+  end
+  AuctionHouseFrame.SearchBar.SearchButton:Click()
+  return true
+end
+
+-- The purchase events name no item, so another caller's Start, Confirm or Cancel ends ours.
+local function replaced()
+  if calling or not pending then return end
+  fail(pending.confirming and "Another purchase took over. Check your mail to see what was bought."
+    or "Another purchase replaced this one. Try again.")
+end
+
+for _, name in ipairs({ "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase" }) do
+  hooksecurefunc(C_AuctionHouse, name, replaced)
+end
+
+ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
+  if not pending or pending.confirming then return end
+  if math.floor(total / pending.qty) ~= unit then return fail("That price was for another purchase. Try again.") end
+  local itemID = pending.itemID
+  if total > pending.maxUnit * pending.qty then
+    pending = nil
+    call("CancelCommoditiesPurchase")
+    ns.Events.fire("BUY_QUOTE", itemID, total, false)
+    return
+  end
+  pending.total = total
+  ns.Events.fire("BUY_QUOTE", itemID, total, true)
+end)
+
+ns.Events.on("COMMODITY_PRICE_UNAVAILABLE", function()
+  if not pending or pending.confirming then return end
+  fail("That many are not for sale right now.")
+end)
+
+local function removeBought(itemID, qty)
+  local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest[itemID]
+  if not latest then return end
+  latest.qty = math.max(0, latest.qty - qty)
+  while qty > 0 and latest.tiers[1] do
+    local tier = latest.tiers[1]
+    local used = math.min(qty, tier[2])
+    tier[2] = tier[2] - used
+    qty = qty - used
+    if tier[2] == 0 then table.remove(latest.tiers, 1) end
+  end
+end
+
+ns.Events.on("COMMODITY_PURCHASE_SUCCEEDED", function()
+  if not pending or not pending.confirming then return end
+  local done = pending
+  pending = nil
+  removeBought(done.itemID, done.qty)
+  ns.Events.fire("BUY_DONE", done.itemID, done.qty, done.total)
+  ns.Events.fire("DATA_CHANGED")
+end)
+
+ns.Events.on("COMMODITY_PURCHASE_FAILED", function()
+  if not pending or not pending.confirming then return end
+  fail("The purchase did not go through. The price probably changed.")
+end)
+
+ns.Events.on("AUCTION_HOUSE_CLOSED", function()
+  if not pending then return end
+  fail(pending.confirming and "The auction house closed. Check your mail to see whether it was bought."
+    or "The auction house closed. Nothing was bought.")
+end)

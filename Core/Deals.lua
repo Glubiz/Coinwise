@@ -1,0 +1,249 @@
+local _, ns = ...
+
+local Deals = {}
+ns.Deals = Deals
+
+local AUCTION_SECONDS = 60
+local CAST_SECONDS = 3
+local SPREAD = { own = 0.1, some = 0.2, guess = 0.3, vendor = 0 }
+local money = ns.Format.money
+
+Deals.MAX_CRAFTS = 200
+Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
+
+function Deals.sure(P, itemID, confidence)
+  if confidence == "vendor" then return "Certain. Vendors always pay this." end
+  if confidence == "own" then
+    return "Fairly sure. You sold " .. P:sold(itemID) .. " in the last two weeks."
+  end
+  if confidence == "some" then
+    return "Less sure. Based on " .. P:usual(itemID).n .. " days of prices, not on your own sales."
+  end
+  return "A first guess. Scan for a few more days."
+end
+
+local function play(P, fields)
+  local spread = SPREAD[fields.confidence]
+  fields.gph = math.floor(fields.gain * 3600 / fields.seconds)
+  fields.low = math.floor(fields.gph * (1 - spread))
+  fields.high = math.floor(fields.gph * (1 + spread))
+  fields.sure = Deals.sure(P, fields.itemID, fields.confidence)
+  fields.id = fields.kind .. ":" .. (fields.recipeID or fields.itemID)
+  return fields
+end
+
+-- Auction sale of a batch: the rows of the sum, and the copper expected back.
+local function auctionSale(P, itemID, unit, units)
+  local gross = unit * units
+  local cut = math.floor(gross * ns.Pricing.CUT)
+  local net = P:net(itemID, unit, units)
+  local sum = {
+    { label = "Sales at " .. money(unit) .. " each", copper = gross },
+    { label = "Auction house cut", copper = -cut },
+  }
+  local risk = net - (gross - cut)
+  if risk ~= 0 then sum[#sum + 1] = { label = "Allowance for not selling", copper = risk } end
+  return sum, net
+end
+
+-- Buys each item from the cheaper of the auction ladder and a vendor. Nil when there is not enough.
+function Deals.shop(P, needs)
+  local basket = { cost = 0, vendorCost = 0, buys = {}, vendor = {} }
+  for _, itemID in ipairs(ns.Stats.sortedKeys(needs)) do
+    local need = needs[itemID]
+    local latest = P.market.latest[itemID]
+    local tiers = latest and latest.tiers
+    local price = ns.VendorGoods and ns.VendorGoods[itemID]
+    local qty, cost = ns.Ladder.upTo(tiers, price and price - 1, need)
+    if qty < need and not price then return nil end
+    if qty > 0 then
+      local _, _, topUnit = ns.Ladder.take(tiers, qty)
+      basket.buys[#basket.buys + 1] = { itemID = itemID, qty = qty, cost = cost, maxUnit = topUnit }
+    end
+    if qty < need then
+      local spent = (need - qty) * price
+      basket.vendor[#basket.vendor + 1] = { itemID = itemID, qty = need - qty, cost = spent }
+      basket.vendorCost = basket.vendorCost + spent
+    end
+    basket.cost = basket.cost + cost
+  end
+  basket.cost = basket.cost + basket.vendorCost
+  return basket
+end
+
+local function needsFor(recipe, crafts)
+  local needs = {}
+  for _, reagent in ipairs(recipe.reagents) do
+    needs[reagent[1]] = (needs[reagent[1]] or 0) + reagent[2] * crafts
+  end
+  return needs
+end
+
+-- Adds crafts one at a time while the next one still pays for its materials.
+local function batch(P, recipe, limit, limitWhy, value)
+  local crafts, basket, worth = 0, nil, 0
+  while crafts < limit do
+    local nextBasket = Deals.shop(P, needsFor(recipe, crafts + 1))
+    if not nextBasket then return crafts, basket, worth, "Not enough materials listed for more." end
+    local nextWorth = value(crafts + 1)
+    if nextWorth - worth <= nextBasket.cost - (basket and basket.cost or 0) then
+      return crafts, basket, worth, "The next one would cost more in materials than it brings in."
+    end
+    crafts, basket, worth = crafts + 1, nextBasket, nextWorth
+  end
+  return crafts, basket, worth, limitWhy
+end
+
+local function castSeconds(recipe)
+  return recipe.castSeconds or CAST_SECONDS
+end
+
+local function craftLimit(recipe, opts)
+  local limit, why = Deals.MAX_CRAFTS, "One batch is capped at " .. Deals.MAX_CRAFTS .. "."
+  if not opts or not opts.seconds then return limit, why end
+  local fits = math.floor((opts.seconds - AUCTION_SECONDS) / castSeconds(recipe))
+  if fits < limit then return fits, "That is what fits in your time." end
+  return limit, why
+end
+
+local function craftPlay(P, recipe, kind, crafts, basket, fields)
+  if basket.cost > basket.vendorCost then
+    fields.sum[#fields.sum + 1] = { label = "Materials from the auction house", copper = basket.vendorCost - basket.cost }
+  end
+  if basket.vendorCost > 0 then
+    fields.sum[#fields.sum + 1] = { label = "Materials from a vendor", copper = -basket.vendorCost }
+    for _, bought in ipairs(basket.vendor) do
+      fields.reason = fields.reason .. " Buy " .. bought.qty .. " " .. P:name(bought.itemID) .. " from a vendor."
+    end
+  end
+  fields.kind, fields.recipeID, fields.itemID, fields.qty = kind, recipe.id, recipe.itemID, crafts
+  fields.title = "Craft " .. crafts .. " x " .. (P:name(recipe.itemID))
+  fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
+  fields.town, fields.buys = true, basket.buys
+  return play(P, fields)
+end
+
+function Deals.craft(P, recipe, opts)
+  local itemID, yield = recipe.itemID, recipe.min or 1
+  local unit = P:sell(itemID)
+  if not unit then return nil end
+
+  local limit, why = craftLimit(recipe, opts)
+  local demand = P:demand(itemID)
+  local wanted = math.floor(demand / yield)
+  if wanted < limit then
+    limit, why = wanted, "Demand: about " .. math.floor(demand) .. " sell a day."
+  end
+
+  local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
+    return P:net(itemID, unit, n * yield)
+  end)
+  if crafts == 0 or worth - basket.cost <= 0 then return nil end
+
+  local sum = auctionSale(P, itemID, unit, crafts * yield)
+  return craftPlay(P, recipe, "craft", crafts, basket, {
+    gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy,
+    reason = "Sells for about " .. money(unit) .. " each on the auction house.",
+  })
+end
+
+function Deals.craftVendor(P, recipe, opts)
+  local itemID, yield = recipe.itemID, recipe.min or 1
+  local price = P:vendor(itemID)
+  if not price or price <= 0 then return nil end
+
+  local limit, why = craftLimit(recipe, opts)
+  local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
+    return price * n * yield
+  end)
+  if crafts == 0 or worth - basket.cost <= 0 then return nil end
+
+  return craftPlay(P, recipe, "craftvendor", crafts, basket, {
+    gain = worth - basket.cost, confidence = "vendor", limitWhy = limitWhy,
+    sum = { { label = "Vendor pays " .. money(price) .. " each", copper = worth } },
+    reason = "A vendor pays more than the materials cost.",
+  })
+end
+
+function Deals.cooldown(P, recipe, readyAt, now)
+  if readyAt and readyAt > now then return nil end
+  local basket = Deals.shop(P, needsFor(recipe, 1))
+  if not basket then return nil end
+
+  local itemID, yield = recipe.itemID, recipe.min or 1
+  local unit = P:sell(itemID)
+  local vendor = P:vendor(itemID) or 0
+  local sum, worth, confidence, reason
+  if unit then
+    sum, worth = auctionSale(P, itemID, unit, yield)
+    confidence = P:confidence(itemID)
+    reason = "Sells for about " .. money(unit) .. " each on the auction house."
+  end
+  if not unit or vendor * yield > worth then
+    worth, confidence = vendor * yield, "vendor"
+    sum = { { label = "Vendor pays " .. money(vendor) .. " each", copper = worth } }
+    reason = "A vendor pays more than the materials cost."
+  end
+  if worth - basket.cost <= 0 then return nil end
+
+  return craftPlay(P, recipe, "cooldown", 1, basket,
+    { gain = worth - basket.cost, confidence = confidence, sum = sum, reason = reason })
+end
+
+-- Buys whole cheap price steps only: what is left behind would be the competition.
+function Deals.flip(P, itemID)
+  if P:bound(itemID) then return nil end
+  local low = P:low(itemID)
+  if not low or not P:mayReach(itemID, low / Deals.FLIP_BELOW, Deals.FLIP_DAYS) then return nil end
+  local usual = P:usual(itemID)
+  if low > Deals.FLIP_BELOW * usual.mid or not P:sell(itemID) then return nil end
+
+  local tiers = P.market.latest[itemID].tiers
+  local demand = P:demand(itemID)
+  local qty, cost, best = 0, 0, nil
+  for i, tier in ipairs(tiers) do
+    if tier[1] > Deals.FLIP_BELOW * usual.mid or qty + tier[2] > demand then break end
+    qty, cost = qty + tier[2], cost + tier[1] * tier[2]
+    local following = tiers[i + 1]
+    local unit = usual.mid
+    if following then
+      unit = math.min(unit, following[1])
+    elseif P:listed(itemID) > qty then
+      unit = tier[1]
+    end
+    local gain = P:net(itemID, unit, qty) - cost
+    if gain > 0 and (not best or gain > best.gain) then
+      best = { gain = gain, qty = qty, cost = cost, unit = unit, maxUnit = tier[1] }
+    end
+  end
+  if not best then return nil end
+
+  local sum = auctionSale(P, itemID, best.unit, best.qty)
+  sum[#sum + 1] = { label = "Purchase", copper = -best.cost }
+  return play(P, {
+    kind = "flip", itemID = itemID, qty = best.qty, gain = best.gain, seconds = AUCTION_SECONDS, town = true,
+    confidence = P:confidence(itemID), sum = sum,
+    title = "Buy " .. best.qty .. " x " .. P:name(itemID) .. " and relist",
+    reason = "Listed from " .. money(low) .. ", usually " .. money(usual.mid) .. " over " .. usual.n ..
+      " days of prices. Relist at " .. money(best.unit) .. ".",
+    buys = { { itemID = itemID, qty = best.qty, cost = best.cost, maxUnit = best.maxUnit } },
+  })
+end
+
+function Deals.vendorFlip(P, itemID)
+  local price, latest = P:vendor(itemID), P.market.latest[itemID]
+  if not price or not latest then return nil end
+  local qty, cost = ns.Ladder.upTo(latest.tiers, price - 1)
+  local gain = price * qty - cost
+  if gain <= 0 then return nil end
+  local _, _, maxUnit = ns.Ladder.take(latest.tiers, qty)
+  return play(P, {
+    kind = "vendorflip", itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
+    confidence = "vendor",
+    title = "Buy " .. qty .. " x " .. P:name(itemID) .. " and sell to a vendor",
+    reason = "Listed below the " .. money(price) .. " a vendor pays.",
+    sum = { { label = "Vendor pays " .. money(price) .. " each", copper = price * qty },
+      { label = "Purchase", copper = -cost } },
+    buys = { { itemID = itemID, qty = qty, cost = cost, maxUnit = maxUnit } },
+  })
+end

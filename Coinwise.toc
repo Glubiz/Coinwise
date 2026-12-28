@@ -1,0 +1,42 @@
+## Interface: 16001
+## Title: Coinwise
+## Notes: Ranks auction house plays, crafts and farms by estimated gold per hour.
+## Author: Glubiz
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## SavedVariables: CoinwiseDB
+
+Core\Stats.lua
+Core\Format.lua
+Core\Ladder.lua
+Core\History.lua
+Core\Patterns.lua
+Core\DB.lua
+Core\Pricing.lua
+Core\Deals.lua
+Core\Farms.lua
+Core\Session.lua
+Core\Ranker.lua
+Core\Scout.lua
+
+Data\VendorGoods.lua
+Data\Farms.lua
+
+Services\Events.lua
+Services\Items.lua
+Services\Scanner.lua
+Services\Buyer.lua
+Services\Professions.lua
+Services\Mail.lua
+Services\LootTracker.lua
+Services\Merchant.lua
+Services\Waypoint.lua
+Services\App.lua
+
+UI\Theme.lua
+UI\Panel.lua
+UI\AuctionView.lua
+UI\BuyView.lua
+UI\PriceView.lua
+UI\DiscoveryView.lua
+UI\TrackerBar.lua

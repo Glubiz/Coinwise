@@ -1,0 +1,172 @@
+local mock = dofile("tests/wowmock.lua")
+
+local function ready(opts)
+  local ns, m = mock.boot(opts)
+  m.fire("AUCTION_HOUSE_SHOW")
+  return ns, m
+end
+
+local function market(ns)
+  return ns.DB.market(ns.App.db, ns.App.marketKey())
+end
+
+local function deliver(m, rows)
+  m.rows = rows
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  for _ = 1, 3 do m.update(1) end
+end
+
+test("scan needs an open auction house and a ready throttle", function()
+  local ns, m = mock.boot()
+  eq(ns.Scanner.scan(), false)
+  m.fire("AUCTION_HOUSE_SHOW")
+  m.throttleReady = false
+  eq(ns.Scanner.scan(), false)
+  eq(m.count("ReplicateItems"), 0)
+end)
+
+test("scan keeps tiers per item, divides stacks, skips unusable rows, one history record", function()
+  local ns, m = ready()
+  eq(ns.Scanner.scan(), true)
+  deliver(m, { { 10, 5, 500 }, { 10, 1, 90 }, { 10, 2, 180 }, { 10, 1, 0 }, { 10, 0, 50 }, { 0, 1, 50 },
+    { 11, 1, 700, name = "" } })
+  local latest = market(ns).latest
+  eq(latest[10].tiers, { { 90, 3 }, { 100, 5 } })
+  eq(latest[10].qty, 8)
+  eq(latest[11].tiers, { { 700, 1 } })
+  eq(market(ns).history[10][ns.App.day()].low, 90)
+  eq(#m.messages.SCAN_DONE, 1)
+end)
+
+test("only the six cheapest tiers are kept", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  local rows = {}
+  for unit = 9, 1, -1 do rows[#rows + 1] = { 10, 1, unit } end
+  deliver(m, rows)
+  eq(#market(ns).latest[10].tiers, 6)
+  eq(market(ns).latest[10].tiers[6], { 6, 1 })
+  eq(market(ns).latest[10].qty, 9)
+end)
+
+test("400000 rows are spread over frames within the budget", function()
+  local ns, m = ready()
+  local rows = {}
+  for i = 1, 400000 do rows[i] = { 1 + i % 500, 1, 100 + i % 37 } end
+  m.rowMs = 0.01
+  ns.Scanner.scan()
+  m.rows = rows
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  local frames, worst = 0, 0
+  while #m.messages.SCAN_DONE == 0 and frames < 5000 do
+    local before = m.reads
+    m.update(0.02)
+    worst = math.max(worst, m.reads - before)
+    frames = frames + 1
+  end
+  eq(#m.messages.SCAN_DONE, 1)
+  -- The mock charges 0.01 ms a row, so 8 ms is 800 rows; two more reads fingerprint the list.
+  eq(worst <= 800, true, "rows per frame " .. worst)
+  eq(frames >= 500, true)
+  eq(#market(ns).latest[1].tiers, 6)
+end)
+
+test("no answer ends in SCAN_FAILED after three tries", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  for _ = 1, 300 do m.update(1) end
+  eq(m.count("ReplicateItems"), 3)
+  eq(#m.messages.SCAN_FAILED, 1)
+  eq(m.messages.SCAN_FAILED[1][1]:find("did not answer") ~= nil, true)
+  eq(market(ns).lastScan, nil)
+end)
+
+test("a throttle that never gets ready still ends the scan", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  m.throttleReady = false
+  for _ = 1, 300 do m.update(1) end
+  eq(#m.messages.SCAN_FAILED, 1)
+end)
+
+test("15 minute lock and events for a list already read", function()
+  local ns, m = ready()
+  local rows = { { 10, 1, 90 } }
+  ns.Scanner.scan()
+  deliver(m, rows)
+  local ok, left = ns.Scanner.canScan()
+  eq(ok, false)
+  eq(left > 800 and left <= 900, true)
+  eq(ns.Scanner.scan(), false)
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  eq(#m.messages.SCAN_DONE, 1)
+
+  m.advance(901)
+  eq(ns.Scanner.scan(), true)
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.update(5)
+  eq(#m.messages.SCAN_DONE, 1, "the old list is not a new answer")
+  deliver(m, { { 10, 1, 80 }, { 12, 1, 5 } })
+  eq(#m.messages.SCAN_DONE, 2)
+  eq(market(ns).latest[10].tiers, { { 80, 1 } })
+end)
+
+test("closing the auction house halfway saves nothing", function()
+  local ns, m = ready()
+  local rows = {}
+  for i = 1, 5000 do rows[i] = { 10, 1, 90 } end
+  m.rowMs = 0.01
+  ns.Scanner.scan()
+  m.rows = rows
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.update()
+  m.fire("AUCTION_HOUSE_CLOSED")
+  for _ = 1, 20 do m.update(1) end
+  eq(#m.messages.SCAN_FAILED, 1)
+  eq(#m.messages.SCAN_DONE, 0)
+  eq(market(ns).latest, {})
+  eq(market(ns).history, {})
+end)
+
+test("the neutral house is its own market", function()
+  local ns, m = ready()
+  eq(ns.App.marketKey(), "3-Realm-Horde")
+  m.mapID = 1434
+  eq(ns.App.marketKey(), "3-Realm-Blackwater")
+  eq(ns.App.marketKey(true), "3-Realm-Horde")
+  m.mapID = 1446
+  eq(ns.App.marketKey(), "3-Realm-Blackwater")
+  ns.Scanner.scan()
+  deliver(m, { { 10, 1, 90 } })
+  eq(ns.App.db.markets["3-Realm-Blackwater"].latest[10].qty, 1)
+  eq(ns.App.db.markets["3-Realm-Horde"].latest, {})
+end)
+
+test("live price replaces the tiers and leaves out own units", function()
+  local ns, m = ready()
+  m.itemInfo[10] = { name = "Herb" }
+  eq(ns.Scanner.live(10), true)
+  m.search = { { unitPrice = 40, quantity = 10, numOwnerItems = 4 }, { unitPrice = 45, quantity = 3, numOwnerItems = 0 } }
+  m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 10)
+  eq(market(ns).latest[10].tiers, { { 40, 6 }, { 45, 3 } })
+  eq(market(ns).latest[10].qty, 9)
+  eq(#m.messages.LIVE_PRICE, 1)
+end)
+
+test("neutral prices only while the auction house is open there", function()
+  local ns, m = mock.boot()
+  m.mapID = 1434
+  eq(ns.App.marketKey(), "3-Realm-Horde")
+  eq(#m.messages.DATA_CHANGED, 0)
+  m.fire("AUCTION_HOUSE_SHOW")
+  eq(ns.App.marketKey(), "3-Realm-Blackwater")
+  eq(#m.messages.DATA_CHANGED, 1)
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  eq(ns.App.marketKey(), "3-Realm-Horde")
+  eq(#m.messages.DATA_CHANGED, 2)
+  m.mapID = 1411
+  m.fire("AUCTION_HOUSE_SHOW")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  eq(#m.messages.DATA_CHANGED, 2)
+end)

@@ -1,0 +1,18 @@
+std = "lua51"
+max_line_length = false
+ignore = { "21./_.*" }
+
+globals = { "CoinwiseDB", "SlashCmdList", "SLASH_COINWISE1", "SLASH_COINWISE2", "StaticPopupDialogs" }
+
+read_globals = {
+  "AuctionHouseFrame", "C_AuctionHouse", "C_Item", "C_Map", "C_MerchantFrame", "C_TradeSkillUI", "CreateFrame",
+  "date", "debugprofilestop", "Enum", "GetInboxHeaderInfo", "GetInboxInvoiceInfo", "GetInboxNumItems",
+  "GetCurrentRegion", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMerchantItemID",
+  "GetMerchantNumItems", "GetMoney", "GetNumLootItems", "GetProfessionInfo", "GetProfessions", "GetRealmName",
+  "GetSubZoneText", "GetTime", "hooksecurefunc", "IsInInstance", "issecretvalue", "time", "UiMapPoint",
+  "UIParent", "UnitFactionGroup", "UnitGUID", "UnitLevel", "UnitName", "C_Timer", "NumberFontNormal", "tinsert",
+  "UISpecialFrames",
+}
+
+-- The test harness and the WoW mock define globals on purpose.
+files["tests"] = { ignore = { "11./.*", "12./.*" } }

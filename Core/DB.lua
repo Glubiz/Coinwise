@@ -1,0 +1,66 @@
+local _, ns = ...
+
+local DB = {}
+ns.DB = DB
+
+local SALES_SECONDS = 30 * 86400
+local OBSERVED_LIMIT = 400
+
+local function fill(target, defaults)
+  for key, value in pairs(defaults) do
+    if target[key] == nil then target[key] = value end
+  end
+  return target
+end
+
+function DB.init(saved)
+  local db = fill(saved or {}, {
+    version = 1, markets = {}, items = {}, chars = {}, farms = {}, reminders = {}, settings = {},
+    customFarms = {}, observed = {}, merchants = {},
+  })
+  fill(db.settings, { mode = "town", minutes = 60 })
+  return db
+end
+
+function DB.market(db, key)
+  db.markets[key] = db.markets[key] or { latest = {}, history = {}, sales = {}, seenMail = {} }
+  return db.markets[key]
+end
+
+function DB.char(db, key)
+  db.chars[key] = db.chars[key] or { professions = {}, recipes = {}, cooldowns = {} }
+  return db.chars[key]
+end
+
+local function trimMarket(market, day, now)
+  for itemID, days in pairs(market.history) do
+    for stored in pairs(days) do
+      if stored <= day - ns.History.DAYS then days[stored] = nil end
+    end
+    if not next(days) then market.history[itemID] = nil end
+  end
+  for itemID, sales in pairs(market.sales) do
+    local kept = {}
+    for _, sale in ipairs(sales) do
+      if sale.t >= now - SALES_SECONDS then kept[#kept + 1] = sale end
+    end
+    market.sales[itemID] = #kept > 0 and kept or nil
+  end
+end
+
+local function trimObserved(observed)
+  local ids = {}
+  for npcID in pairs(observed) do ids[#ids + 1] = npcID end
+  if #ids <= OBSERVED_LIMIT then return end
+  table.sort(ids, function(a, b)
+    local seenA, seenB = observed[a].t or 0, observed[b].t or 0
+    if seenA ~= seenB then return seenA > seenB end
+    return a < b
+  end)
+  for i = OBSERVED_LIMIT + 1, #ids do observed[ids[i]] = nil end
+end
+
+function DB.trim(db, day, now)
+  for _, market in pairs(db.markets) do trimMarket(market, day, now) end
+  trimObserved(db.observed)
+end

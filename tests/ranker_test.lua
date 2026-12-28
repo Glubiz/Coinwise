@@ -1,0 +1,82 @@
+local h = dofile("tests/helper.lua")
+local eq, test = h.eq, h.test
+
+local function setup()
+  local w = h.world()
+  w.put(100, { tiers = { { 9500, 500 } }, days = 6, sold = 400 })
+  w.put(200, { tiers = { { 5500, 40 } } })
+  w.put(300, { vendor = 100, tiers = { { 60, 2 } } })
+  w.char = {
+    recipes = {
+      [1] = { id = 1, itemID = 100, min = 1, reagents = { { 200, 1 } } },
+      [2] = { id = 2, itemID = 100, min = 1, reagents = { { 200, 1 } }, cooldown = true },
+    },
+    cooldowns = {},
+  }
+  -- Stands in for Core/Farms.lua.
+  w.ns.Farms = {
+    candidates = function(farms) return farms end,
+    estimate = function(_, farm, _, ctx)
+      if not farm.gph then return nil end
+      return { id = "farm:" .. farm.key, kind = "mob", gph = farm.gph, gain = farm.gph, seconds = ctx.minutes * 60,
+        buys = {} }
+    end,
+    untried = function(_, farms) return { farms[2] } end,
+  }
+  return w
+end
+
+local function plays(w, mode, minutes)
+  return w.ns.Ranker.plays({ P = w.P, char = w.char, mode = mode, minutes = minutes, ctx = {}, now = h.NOW,
+    farms = { { key = "rich", gph = 99000000 }, { key = "new" } } })
+end
+
+local function ids(list)
+  local out = {}
+  for i, play in ipairs(list) do out[i] = play.id end
+  return out
+end
+
+test("cooldowns come first, the rest is sorted by gold per hour", function()
+  local result = plays(setup(), "farm", 60)
+  eq(ids(result.first), { "cooldown:2" })
+  eq(ids(result.ranked), { "farm:rich", "craft:1", "vendorflip:300" })
+  eq(result.worthTrying, { { key = "new" } })
+end)
+
+test("town mode has no farms and nothing worth trying", function()
+  local result = plays(setup(), "town", 60)
+  eq(ids(result.ranked), { "craft:1", "vendorflip:300" })
+  eq(result.worthTrying, {})
+end)
+
+test("plays fit in the minutes given", function()
+  local result = plays(setup(), "town", 1)
+  eq(ids(result.ranked), { "vendorflip:300" })
+  eq(result.first, {})
+end)
+
+test("a buy list for every play", function()
+  local w = setup()
+  local buys = w.ns.Ranker.buys(plays(w, "town", 60))
+  eq({ #buys, buys[1].play.id, buys[2].play.id, buys[3].itemID, buys[3].qty }, { 3, "cooldown:2", "craft:1", 300, 2 })
+end)
+
+test("skips say why", function()
+  local w = setup()
+  w.put(400, { tiers = { { 1000, 20 } }, days = 3 })
+  w.put(500, { tiers = { { 1000, 20 } }, days = 6 })
+  w.put(600, { bind = 1 })
+  eq(w.ns.Ranker.skips(w.P, { 300, 400, 500, 600, 700 }), {
+    { itemID = 400, reason = "Only 3 days of prices. Five are needed." },
+    { itemID = 500, reason = "At 10s it is not cheap against the usual 10s." },
+    { itemID = 600, reason = "Binds to you, so it cannot be resold." },
+    { itemID = 700, reason = "Not listed right now." },
+  })
+end)
+
+test("an empty market gives empty lists", function()
+  local w = h.world()
+  local result = w.ns.Ranker.plays({ P = w.P, mode = "town", minutes = 60, now = h.NOW })
+  eq({ result.first, result.ranked, w.ns.Ranker.buys(result) }, { {}, {}, {} })
+end)

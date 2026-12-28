@@ -1,3 +1,35 @@
 # Coinwise
 
-A World of Warcraft: Forever addon that will rank auction house plays, crafts and farms by estimated gold per hour.
+A World of Warcraft: Forever addon (client 1.60.x, interface 16001) that ranks auction house plays, crafts and your
+own farms by estimated gold per hour, from the prices you scan yourself.
+
+- A panel with the best thing to do in town, or farms to run, for 30 minutes, 1 hour or 2 hours.
+- At the auction house: what to buy and why, price history with patterns, and discoveries from your own data.
+- A farm tracker that measures what you actually loot.
+
+## Install
+
+Put this folder in the `Interface/AddOns` folder of your Forever installation, named `Coinwise`.
+
+## First steps
+
+1. Open the auction house and press **Scan** (or type `/cw scan`). A scan can be made every 15 minutes.
+2. Open your profession windows once, so your recipes are read.
+3. Scan on a few different days. Price patterns need at least 3 to 5 days, weekly ones about 4 weeks.
+4. Type `/cw` or `/coinwise` to open the panel.
+
+## What it cannot do
+
+- It sees prices only when you scan.
+- It does not buy, post or craft without a click, and it does not post auctions at all.
+- Every gain is an estimate. Prices move and auctions may not sell.
+- Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.
+
+## Tests
+
+From the repository root: `luajit tests/run.lua`. The tests use a mock of the game, so they say nothing about how
+the addon looks or behaves in the client.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

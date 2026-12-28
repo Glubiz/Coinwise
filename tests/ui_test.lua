@@ -1,0 +1,663 @@
+-- Drives the windows against a small frame mock. It proves wiring and width arithmetic, not looks.
+local h = dofile("tests/helper.lua")
+local eq, test = h.eq, h.test
+local Mock = dofile("tests/wowmock.lua")
+
+local saved = { print = print, time = time, CreateFrame = CreateFrame }
+
+local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "TrackerBar" }
+local CHAR = 0.5 -- average glyph width of a narrow font, in em
+
+local ANCHOR = {
+  TOPLEFT = { 0, 0 }, TOP = { 0.5, 0 }, TOPRIGHT = { 1, 0 }, LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 },
+  RIGHT = { 1, 0.5 }, BOTTOMLEFT = { 0, 1 }, BOTTOM = { 0.5, 1 }, BOTTOMRIGHT = { 1, 1 },
+}
+
+local regions, frameCount, timers
+
+local Region = {}
+Region.__index = Region
+
+local function region(kind, parent)
+  local r = setmetatable({ kind = kind, parent = parent, shown = true, scripts = {}, points = {}, w = 0, h = 0,
+    text = "", size = 12, enabled = true }, Region)
+  regions[#regions + 1] = r
+  return r
+end
+
+function Region:Show()
+  if self.shown then return end
+  self.shown = true
+  if self.scripts.OnShow then self.scripts.OnShow(self) end
+end
+function Region:Hide()
+  if not self.shown then return end
+  self.shown = false
+  if self.scripts.OnHide then self.scripts.OnHide(self) end
+end
+function Region:SetShown(shown) if shown then self:Show() else self:Hide() end end
+function Region:IsShown() return self.shown end
+function Region:SetSize(w, height) self.w, self.h = w, height end
+function Region:SetWidth(w) self.w = w end
+function Region:SetHeight(height) self.h = height end
+function Region:GetWidth() return self.w end
+function Region:GetHeight() return self.h end
+function Region:SetPoint(point, to, relative, x, y) self.points[#self.points + 1] = { point, to, relative, x, y } end
+function Region:ClearAllPoints() self.points = {} end
+function Region:SetAllPoints(to) self.all = to end
+function Region:GetPoint() local p = self.points[1] return p[1], p[2], p[3], p[4], p[5] end
+function Region:GetRight() return self.right end
+function Region:SetScript(name, fn) self.scripts[name] = fn end
+function Region:SetEnabled(enabled) self.enabled = enabled end
+function Region:IsEnabled() return self.enabled end
+function Region:SetText(text) self.text = tostring(text) end
+function Region:SetFont(_, size) self.size = size end
+function Region:SetWordWrap(wrap) self.wrap = wrap end
+function Region:SetMaxLines(lines) self.maxLines = lines end
+function Region:GetStringHeight()
+  local lines = self.wrap and math.max(1, math.ceil(#self.text * self.size * CHAR / self.w)) or 1
+  return math.min(lines, self.maxLines or lines) * math.ceil(self.size * 1.15)
+end
+function Region:CreateTexture() return region("Texture", self) end
+function Region:CreateFontString() return region("FontString", self) end
+function Region:CreateLine() return region("Line", self) end
+function Region:SetScale(scale) self.scale = scale end
+for _, name in ipairs({ "SetFrameStrata", "SetToplevel", "EnableMouse", "SetMovable", "SetClampedToScreen",
+  "SetDontSavePosition", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
+  "SetColorTexture", "SetTextColor", "SetJustifyH", "SetJustifyV", "SetThickness", "SetStartPoint",
+  "SetEndPoint" }) do
+  Region[name] = function() end
+end
+
+local function visible(r)
+  while r do
+    if not r.shown then return false end
+    r = r.parent
+  end
+  return true
+end
+
+local function within(r, ancestor)
+  while r do
+    if r == ancestor then return true end
+    r = r.parent
+  end
+  return false
+end
+
+-- left, top, width, height inside the window, y growing downwards.
+local function rect(r, window)
+  if r == window then return 0, 0, r.w, r.h end
+  local height = r.kind == "FontString" and r:GetStringHeight() or r.h
+  local p = r.points[1]
+  assert(p, "region without a point: " .. r.kind .. " " .. r.text)
+  local to = p[2] or r.parent
+  local left, top, w, tall = rect(to, window)
+  local at, from = ANCHOR[p[3] or p[1]], ANCHOR[p[1]]
+  local x = left + at[1] * w + (p[4] or 0)
+  local y = top + at[2] * tall - (p[5] or 0)
+  return x - from[1] * r.w, y - from[2] * height, r.w, height
+end
+
+local function strings(window)
+  local found = {}
+  for _, r in ipairs(regions) do
+    if r.kind == "FontString" and r.text ~= "" and within(r, window) and visible(r) then found[#found + 1] = r end
+  end
+  return found
+end
+
+local function allText(window)
+  local parts = {}
+  for _, r in ipairs(strings(window)) do parts[#parts + 1] = r.text end
+  return table.concat(parts, "\n")
+end
+
+local function has(window, needle)
+  if allText(window):find(needle, 1, true) then return end
+  error("missing " .. needle .. " in:\n" .. allText(window), 2)
+end
+
+local function overlap(a, b, window)
+  local ax, ay, aw, ah = rect(a, window)
+  local bx, by, bw, bh = rect(b, window)
+  return ax < bx + bw - 0.5 and bx < ax + aw - 0.5 and ay < by + bh - 0.5 and by < ay + ah - 0.5
+end
+
+-- No two texts, and no text and foreign button, share space; nothing leaves the window; no amount is cut off.
+local function layout(window, label)
+  local texts = strings(window)
+  for i, a in ipairs(texts) do
+    local x, y, w, tall = rect(a, window)
+    local where = label .. ": " .. a.text
+    assert(x >= -0.5 and y >= -0.5 and x + w <= window.w + 0.5 and y + tall <= window.h + 0.5, "outside " .. where)
+    if not a.wrap and a.text:find("%d[gs]") and #a.text < 24 then
+      assert(#a.text * a.size * CHAR <= a.w, "cut off " .. where)
+    end
+    for j = i + 1, #texts do
+      assert(not overlap(a, texts[j], window), "overlap " .. where .. " / " .. texts[j].text)
+    end
+    for _, b in ipairs(regions) do
+      if b.kind == "Button" and within(b, window) and visible(b) and not within(a, b) then
+        assert(not overlap(a, b, window), "text over a button " .. where)
+      end
+    end
+  end
+end
+
+local function named(name)
+  for _, r in ipairs(regions) do
+    if r.name == name then return r end
+  end
+end
+
+local function button(window, label)
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and (not window or within(r, window)) and visible(r) then
+      for _, s in ipairs(regions) do
+        if s.kind == "FontString" and s.parent == r and s.text:find("^" .. label) then return r end
+      end
+    end
+  end
+end
+
+local function click(window, label)
+  local b = assert(button(window, label), "no button " .. label)
+  assert(b.enabled, "disabled button " .. label)
+  b.scripts.OnClick(b)
+end
+
+local function boot(db)
+  regions, frameCount, timers = {}, 0, {}
+  local ns, m = Mock.boot({ saved = db })
+  assert(loadfile("Data/Farms.lua"))("Coinwise", ns)
+  _G.CreateFrame = function(kind, name, parent)
+    frameCount = frameCount + 1
+    local r = region(kind, parent)
+    r.name = name
+    return r
+  end
+  _G.UIParent = region("Frame")
+  UIParent.w, UIParent.h = 1366, 768
+  _G.NumberFontNormal = { GetFont = function() return "Fonts\\ARIALN.TTF" end }
+  _G.C_Timer = { After = function(seconds, fn) timers[#timers + 1] = { m.clock + seconds, fn } end }
+  _G.UISpecialFrames, _G.SlashCmdList, _G.tinsert = {}, {}, table.insert
+  for _, file in ipairs(UI) do assert(loadfile("UI/" .. file .. ".lua"))("Coinwise", ns) end
+
+  -- Runs what is due after `seconds`.
+  function m.wait(seconds)
+    m.advance(seconds or 0.05)
+    local due = timers
+    timers = {}
+    for _, timer in ipairs(due) do
+      if timer[1] <= m.clock then timer[2]() else timers[#timers + 1] = timer end
+    end
+  end
+
+  function m.openAH()
+    m.fire("AUCTION_HOUSE_SHOW")
+    m.wait()
+    m.wait()
+  end
+
+  return ns, m
+end
+
+local LONG = "Formula: Enchant Two-Handed Weapon - Superior Impact of the Very Long Name"
+
+local function fill(ns, m)
+  local db = ns.App.db
+  local market = ns.DB.market(db, ns.App.marketKey())
+  local today = ns.App.day()
+  local function put(id, name, tiers, past, vendor)
+    db.items[id] = { name = name, vendor = vendor or 100, stack = 20, bind = 0, commodity = true }
+    local qty = 0
+    for _, tier in ipairs(tiers) do qty = qty + tier[2] end
+    market.latest[id] = { t = m.now, qty = qty, tiers = tiers }
+    for i, low in pairs(past) do ns.History.record(market.history, id, today - i + 1, low, qty) end
+  end
+  local function flat(price, days, now)
+    local past = {}
+    for i = 1, days do past[i] = price end
+    past[1] = now or price
+    return past
+  end
+  put(1, LONG, { { 40000000, 50 } }, flat(40000000, 12))
+  put(2, LONG .. " reagent", { { 1000000, 60 }, { 1200000, 50 }, { 1500000, 240 }, { 90000000, 3 } },
+    flat(2000000, 12, 1000000))
+  put(3, "Cheap Thing", { { 10000000, 20 }, { 31000000, 400 } }, flat(30000000, 28, 10000000))
+  local weekly = {}
+  for i = 1, 30 do
+    local weekday = ns.History.weekday(today - i + 1)
+    if i ~= 9 then weekly[i] = weekday >= 6 and 1000 or 2000 end
+  end
+  put(4, "Weekend Herb", { { weekly[1], 100 } }, weekly)
+  put(5, "New Thing", { { 500, 40 } }, flat(500, 2))
+  put(6, "Vendor Sold Thing", { { 5000000, 100 } }, flat(5000000, 10))
+  put(7, "Under Vendor Thing", { { 50, 40 } }, flat(400, 8, 50), 200)
+  db.merchants[77] = { name = "Merchant With A Long Name", zone = "Stranglethorn Vale", x = 10, y = 20,
+    items = { [6] = { price = 100000 } } }
+  m.level = 40
+  local char = ns.App.char()
+  char.recipes[100] = { id = 100, name = "Potion", profession = "Alchemy", itemID = 1, min = 1, max = 1,
+    reagents = { { 2, 2 } } }
+  char.recipes[101] = { id = 101, name = "Transmute", profession = "Alchemy", itemID = 3, min = 1, max = 1,
+    reagents = { { 2, 1 } }, cooldown = true }
+  db.items[2589] = { name = "Linen Cloth", vendor = 13, stack = 20, bind = 0, commodity = true }
+  db.items[4306] = { name = "Silk Cloth", vendor = 150, stack = 20, bind = 0, commodity = true }
+  market.lastScan = m.now - 720
+  db.farms["mob:stranglethorn:bloodscalp"] = { runs = 3, seconds = 3600, kills = 200, money = 30000000,
+    loot = { [4306] = 100 } }
+end
+
+local function panel()
+  return named("CoinwisePanel")
+end
+
+local function auction()
+  return named("CoinwiseAuction")
+end
+
+local function open(ns, m)
+  ns.Panel.toggle()
+  m.openAH()
+end
+
+local function everyView(m, label)
+  for _, mode in ipairs({ "Stay in town", "Go farming" }) do
+    click(panel(), mode)
+    m.wait()
+    layout(panel(), label .. " panel " .. mode)
+  end
+  click(panel(), "Stay in town")
+  m.wait()
+  for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries" }) do
+    click(auction(), tab)
+    m.wait()
+    layout(auction(), label .. " " .. tab)
+  end
+  click(auction(), "What to buy")
+  m.wait()
+end
+
+local function quote(ns, m, factor)
+  click(auction(), "Buy %d+ for")
+  local call = m.calls[#m.calls]
+  eq(call[1], "StartCommoditiesPurchase")
+  local buy
+  for _, entry in ipairs(ns.Ranker.buys(ns.App.plays("town"))) do
+    if entry.itemID == call[2] and entry.qty == call[3] then buy = entry end
+  end
+  local total = math.floor(buy.maxUnit * buy.qty * factor)
+  m.fire("COMMODITY_PRICE_UPDATED", math.floor(total / buy.qty), total)
+  m.wait()
+end
+
+test("empty views say what to do", function()
+  local ns, m = boot()
+  open(ns, m)
+  everyView(m, "empty")
+  has(panel(), "Scan at the auction house first.")
+  has(auction(), "Scan at the auction house first.")
+  click(auction(), "Price timing")
+  m.wait()
+  has(auction(), "Scan at the auction house first.")
+  click(auction(), "Discoveries")
+  m.wait()
+  has(auction(), "Nothing found yet.")
+end)
+
+test("filled views fit their windows with long names and large values", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  everyView(m, "filled")
+  has(auction(), "Listed now, cheapest first")
+  has(auction(), "How sure is this?")
+  has(panel(), "Cooldown ready")
+  click(auction(), "Price timing")
+  m.wait()
+  has(auction(), "Buy now")
+  has(auction(), "By day.")
+  click(auction(), "Discoveries")
+  m.wait()
+  has(auction(), "Based on")
+end)
+
+test("every price item and discovery fits when selected", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  for _, tab in ipairs({ "Price timing", "Discoveries" }) do
+    click(auction(), tab)
+    m.wait()
+    local rows = {}
+    for _, r in ipairs(regions) do
+      if r.kind == "Button" and r.item and within(r, auction()) and visible(r) then rows[#rows + 1] = r end
+    end
+    assert(#rows > 0, tab .. " has no rows")
+    for _, row in ipairs(rows) do
+      row.scripts.OnClick(row)
+      m.wait()
+      layout(auction(), tab .. " row")
+    end
+  end
+end)
+
+test("a smaller screen still fits", function()
+  local ns, m = boot()
+  fill(ns, m)
+  UIParent.w, UIParent.h = 1024, 640
+  open(ns, m)
+  eq(auction().scale, (640 - 20) / 740)
+  everyView(m, "small")
+end)
+
+test("beside a wide auction frame the view narrows and still fits", function()
+  local ns, m = boot()
+  fill(ns, m)
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  eq(auction().w, 760)
+  eq(auction().points[1][2], AuctionHouseFrame)
+  everyView(m, "narrow")
+end)
+
+test("the panel's Show button opens the auction view on that item", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  click(auction(), "Price timing")
+  click(auction(), "X")
+  m.advance(5)
+  local before = m.count("SendSearchQuery")
+  click(panel(), "Show")
+  m.wait()
+  eq(auction():IsShown(), true)
+  has(auction(), "What to buy now")
+  eq(m.count("SendSearchQuery"), before + 1)
+end)
+
+test("a confirmed purchase is still reported after the view is closed", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  quote(ns, m, 0.9)
+  click(auction(), "Confirm ")
+  click(auction(), "X")
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  click(nil, "Coinwise")
+  m.wait()
+  has(auction(), "arrives by mail")
+end)
+
+test("no pattern is claimed while learning", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  ns.App.db.items[5] = { name = "New Thing", vendor = 1, stack = 20, commodity = true }
+  market.latest[5] = { t = m.now, qty = 40, tiers = { { 500, 40 } } }
+  for i = 0, 1 do ns.History.record(market.history, 5, ns.App.day() - i, 500, 40) end
+  market.lastScan = m.now
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  has(auction(), "3 more days of scans")
+end)
+
+test("scanning, failure, old prices and a closed auction house are explained", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now - 7200
+  open(ns, m)
+  has(panel(), "scan again")
+  has(auction(), "These prices are old.")
+  m.advance(2)
+  click(panel(), "Scan")
+  has(panel(), "Asking...")
+  has(auction(), "Asking...")
+  ns.Events.fire("SCAN_PROGRESS", 0.42)
+  has(panel(), "Reading 42%")
+  layout(panel(), "scanning")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.wait()
+  has(panel(), "the auction house closed")
+  layout(panel(), "failed")
+  eq(auction():IsShown(), false, "view closes with the auction house")
+  eq(button(nil, "Coinwise"), nil, "toggle hidden")
+  has(panel(), "Open the auction house to buy.")
+end)
+
+test("the wait before the next scan is shown", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now - 60
+  open(ns, m)
+  has(panel(), "Scan in 14 min")
+end)
+
+test("crafting with the profession window closed says so", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.Panel.toggle()
+  click(panel(), "Craft")
+  m.wait()
+  has(panel(), "Open Alchemy first")
+  eq(m.count("CraftRecipe"), 0)
+end)
+
+test("buying takes two clicks", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  quote(ns, m, 0.9)
+  eq(m.count("ConfirmCommoditiesPurchase"), 0, "one click buys nothing")
+  layout(auction(), "quoted")
+  click(auction(), "Confirm ")
+  eq(m.count("ConfirmCommoditiesPurchase"), 1)
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  m.wait()
+  has(auction(), "arrives by mail")
+end)
+
+test("a refused quote cannot be confirmed", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  quote(ns, m, 2)
+  has(auction(), "Refused.")
+  has(auction(), "Nothing was bought.")
+  eq(button(auction(), "Confirm "), nil)
+  eq(m.count("ConfirmCommoditiesPurchase"), 0)
+  layout(auction(), "refused")
+end)
+
+test("selecting an item asks for its live price and drops a waiting quote", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  quote(ns, m, 0.9)
+  local before = m.count("SendSearchQuery")
+  m.advance(5)
+  click(auction(), "Cancel")
+  m.wait()
+  eq(m.count("CancelCommoditiesPurchase"), 1)
+  click(auction(), "Next item")
+  eq(m.count("SendSearchQuery"), before + 1)
+end)
+
+test("an item sold one auction at a time is shown in the auction house", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.App.db.items[2].commodity = false
+  ns.App.db.items[7].commodity = false
+  ns.App.db.items[3].commodity = false
+  open(ns, m)
+  assert(button(auction(), "Show in auction house"))
+end)
+
+test("mode and minutes persist", function()
+  local ns = boot()
+  ns.Panel.toggle()
+  click(panel(), "Go farming")
+  click(panel(), "2 hours")
+  local db = ns.App.db
+  eq(db.settings.mode, "farm")
+  eq(db.settings.minutes, 120)
+  local m
+  ns, m = boot(db)
+  eq(ns.App.db.settings.mode, "farm")
+  eq(ns.App.db.settings.minutes, 120)
+  ns.Panel.toggle()
+  m.wait()
+  has(panel(), "Worth trying")
+end)
+
+test("unmeasured farms never show a gold figure", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.App.db.farms = {}
+  ns.App.db.settings.mode = "farm"
+  ns.Panel.toggle()
+  has(panel(), "Worth trying")
+  has(panel(), "Linen Cloth")
+  for _, s in ipairs(strings(panel())) do
+    assert(not s.text:find("%d+[gsc]%f[%W]"), "gold figure: " .. s.text)
+  end
+  layout(panel(), "untried farms")
+end)
+
+test("opening and closing 50 times creates no frames", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  everyView(m, "warm up")
+  local frames, total = frameCount, #regions
+  for _ = 1, 50 do
+    ns.Panel.toggle()
+    ns.Panel.toggle()
+    m.fire("AUCTION_HOUSE_CLOSED")
+    m.openAH()
+    m.wait(40)
+  end
+  eq(frameCount, frames)
+  eq(#regions, total)
+  eq(#timers <= 2, true, "one timer chain per window")
+end)
+
+test("data changes redraw once per frame and only while shown", function()
+  local ns = boot()
+  ns.Panel.toggle()
+  timers = {}
+  ns.Events.fire("DATA_CHANGED")
+  ns.Events.fire("DATA_CHANGED")
+  eq(#timers, 1)
+  ns.Panel.toggle()
+  timers = {}
+  ns.Events.fire("DATA_CHANGED")
+  eq(#timers, 0)
+end)
+
+test("the tracker shows an early figure, then pauses and stops", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.Panel.toggle()
+  click(panel(), "Go farming")
+  m.wait()
+  click(panel(), "Start")
+  local bar = named("CoinwiseTracker")
+  eq(bar:IsShown(), true)
+  ns.LootTracker.session:money(30000000)
+  m.wait(60)
+  has(bar, "Early figure")
+  has(bar, "g/h")
+  layout(bar, "early")
+  m.wait(600)
+  eq(allText(bar):find("Early figure", 1, true), nil)
+  layout(bar, "measured")
+  click(bar, "Pause")
+  has(bar, "Paused")
+  click(bar, "Resume")
+  click(bar, "Stop")
+  eq(bar:IsShown(), false)
+end)
+
+test("slash commands toggle the panel and scan", function()
+  local ns, m = boot()
+  SlashCmdList.COINWISE("")
+  eq(panel():IsShown(), true)
+  SlashCmdList.COINWISE("")
+  eq(panel():IsShown(), false)
+  SlashCmdList.COINWISE("scan")
+  eq(m.printed[#m.printed], "Coinwise: Open the auction house first.")
+  eq(ns.Scanner.isOpen(), false)
+end)
+
+test("a weekly pattern shows its days and a reminder", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  click(auction(), "Price timing")
+  m.wait()
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and r.item and r.item.key == 4 and visible(r) then r.scripts.OnClick(r) end
+  end
+  m.wait()
+  has(auction(), "Compared with its usual price")
+  has(auction(), "weeks.")
+  click(auction(), "Remind me on")
+  m.wait()
+  assert(ns.App.db.reminders[4].weekday)
+  click(auction(), "Remove reminder")
+  eq(ns.App.db.reminders[4], nil)
+  layout(auction(), "weekly")
+end)
+
+test("every file is listed once in the TOC and loads in that order", function()
+  Mock.boot()
+  _G.SlashCmdList = {}
+  local ns, listed = {}, {}
+  for line in io.lines("Coinwise.toc") do
+    local path = line:match("^(%S+%.lua)%s*$")
+    if path then
+      path = path:gsub("\\", "/")
+      assert(not listed[path], "listed twice: " .. path)
+      listed[path] = true
+      assert(loadfile(path))("Coinwise", ns)
+    end
+  end
+  local files = assert(io.popen("ls Core/*.lua Data/*.lua Services/*.lua UI/*.lua"))
+  for path in files:lines() do assert(listed[path], "not in the TOC: " .. path) end
+  files:close()
+end)
+
+test("one change plans once for both windows, and hidden windows plan nothing", function()
+  local ns, m = boot()
+  fill(ns, m)
+  local plays, discoveries, plans, finds = ns.Ranker.plays, ns.Scout.find, 0, 0
+  ns.Ranker.plays = function(args) plans = plans + 1 return plays(args) end
+  ns.Scout.find = function(args) finds = finds + 1 return discoveries(args) end
+  open(ns, m)
+  for _, mode in ipairs({ "Stay in town", "Go farming" }) do
+    click(panel(), mode)
+    m.wait()
+    plans = 0
+    ns.Events.fire("DATA_CHANGED")
+    m.wait()
+    eq(plans, 1, mode)
+  end
+  click(auction(), "Discoveries")
+  m.wait()
+  finds = 0
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  eq(finds, 1)
+  ns.Panel.toggle()
+  m.fire("AUCTION_HOUSE_CLOSED")
+  plans, finds = 0, 0
+  ns.Events.fire("DATA_CHANGED")
+  m.wait(60)
+  eq({ plans, finds }, { 0, 0 })
+end)
+
+for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end
