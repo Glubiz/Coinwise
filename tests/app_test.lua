@@ -179,6 +179,7 @@ test("a gold change replans at once and redraws once for a burst", function()
   local ns, m = cheapReagent()
   ns.App.char().recipes[9] = RECIPE
   local function crafts() return ns.App.plays("town", 60).ranked[1] end
+  m.fire("AUCTION_HOUSE_SHOW")
   m.money = 0
   eq(crafts(), nil)
   m.money = 1100
@@ -192,6 +193,22 @@ test("a gold change replans at once and redraws once for a burst", function()
   eq(#m.messages.DATA_CHANGED, 1)
   m.fire("PLAYER_MONEY")
   eq(#m.timers, 2)
+end)
+
+test("away from the auction house a gold change waits for it to open", function()
+  local ns, m = cheapReagent()
+  ns.App.char().recipes[9] = RECIPE
+  m.money = 0
+  eq(ns.App.plays("town", 60).ranked[1], nil)
+  m.money = 1100
+  m.fire("PLAYER_MONEY")
+  eq(ns.App.plays("town", 60).ranked[1].qty, 1)
+  eq({ #m.messages.DATA_CHANGED, #m.timers }, { 0, 0 })
+  m.fire("AUCTION_HOUSE_SHOW")
+  eq(#m.messages.DATA_CHANGED, 1)
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.fire("AUCTION_HOUSE_SHOW")
+  eq(#m.messages.DATA_CHANGED, 1)
 end)
 
 test("the paid record shrinks with the stock and never outlives it", function()

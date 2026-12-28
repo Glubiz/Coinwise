@@ -294,12 +294,23 @@ local function mobs(a)
   end
 end
 
+-- The same play within the gold carried, or nil when not even one unit is affordable.
+local function payable(a, play)
+  if play.cash <= a.P:cash() then return play end
+  if play.kind == "flip" then
+    local flip = ns.Deals.flip(a.P, play.itemID)
+    return flip
+  end
+  return ns.Deals.craft(a.P, a.char.recipes[play.recipeID])
+end
+
 local function quiet(a)
   if #a.plays < QUIET_PLAYS then return end
-  for _, play in ipairs(a.plays) do
-    local listed = a.P:listed(play.itemID)
+  for _, any in ipairs(a.plays) do
+    local listed = a.P:listed(any.itemID)
     local others = medianWithout(a.listed, listed)
-    if listed < QUIET_SHARE * others then
+    local play = listed < QUIET_SHARE * others and payable(a, any)
+    if play then
       find(a, {
         kind = "quiet", itemID = play.itemID, gain = play.gain, unit = "for " .. play.qty, play = play, crowd = "few",
         title = "Few others are listing " .. a.P:name(play.itemID),
@@ -330,7 +341,11 @@ function Scout.find(args)
       end
     end
   end
+  -- How crowded a market is does not depend on gold, so these plays are planned without the limit.
+  local money = a.P.money
+  a.P.money = nil
   a.plays, a.listed = ownPlays(a), {}
+  a.P.money = money
   for i, play in ipairs(a.plays) do a.listed[i] = a.P:listed(play.itemID) end
   table.sort(a.listed)
   a.mid = ns.Stats.median(a.listed)

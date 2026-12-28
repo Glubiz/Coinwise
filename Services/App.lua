@@ -9,7 +9,7 @@ local reminded = {}
 local openKey
 local planned, plannedFor
 local counts, announced = {}, nil
-local redrawQueued = false
+local redrawQueued, moneyMissed = false, false
 local MONEY_SECONDS = 5
 local MAIL_SECONDS = 30 * 86400
 
@@ -127,7 +127,8 @@ end)
 
 ns.Events.on("AUCTION_HOUSE_SHOW", function()
   openKey = App.marketKey()
-  if openKey ~= App.marketKey(true) then ns.Events.fire("DATA_CHANGED") end
+  if moneyMissed or openKey ~= App.marketKey(true) then ns.Events.fire("DATA_CHANGED") end
+  moneyMissed = false
 end)
 
 ns.Events.on("AUCTION_HOUSE_CLOSED", function()
@@ -198,9 +199,14 @@ ns.Events.on("BAG_UPDATE_DELAYED", function()
   ns.Events.fire("DATA_CHANGED")
 end)
 
--- Coins come in bursts while looting, so one redraw covers a few seconds of them.
+-- Planning is slow enough to hitch while looting, so only an open auction house redraws for coins.
+-- One redraw covers a few seconds of them; a closed one catches up when it opens.
 ns.Events.on("PLAYER_MONEY", function()
   forget()
+  if not ns.Scanner.isOpen() then
+    moneyMissed = true
+    return
+  end
   if redrawQueued then return end
   redrawQueued = true
   C_Timer.After(MONEY_SECONDS, function()

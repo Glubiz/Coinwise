@@ -296,3 +296,33 @@ test("a vendor source needs 10% and the gold for one", function()
   local f = source(100, 100)
   eq(f.score, f.gain)
 end)
+
+test("how crowded the market is does not depend on your gold", function()
+  local function crowd(money)
+    local w = rich(quietWorld(100), money)
+    w.put(60, { tiers = { { 1000, 40 } }, days = 6 })
+    local merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [60] = { price = 1 } } } }
+    return ofKind(find(w, { merchants = merchants }), "merchant")[1].crowd
+  end
+  eq({ crowd(), crowd(5) }, { "few", "few" })
+end)
+
+-- Item 1 sells 4 a day at 10c of materials each; the other four need materials at 5s.
+local function fewListed(money)
+  local w = quietWorld(40)
+  w.put(1, { tiers = { { 1000, 40 } }, days = 6 })
+  w.put(51, { tiers = { { 500, 1000 } } })
+  for i = 2, 5 do
+    w.put(i, { tiers = { { 1000, 400 } }, days = 6 })
+    recipe(w, i, i, { { 51, 1 } })
+  end
+  return ofKind(find(rich(w, money)), "quiet")[1], w
+end
+
+test("a quiet find is the play your gold pays for, out of all the profitable ones", function()
+  eq(fewListed().play.qty, 4)
+  local f, w = fewListed(25)
+  eq({ f.itemID, f.play.qty, f.play.cash, f.unit, f.gain == f.play.gain }, { 1, 2, 20, "for 2", true })
+  eq(w.P.money, 25)
+  eq(fewListed(9), nil)
+end)
