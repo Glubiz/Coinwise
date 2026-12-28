@@ -285,9 +285,9 @@ local function town(P, result)
   end
 end
 
-local function farmRow(frame, farm, itemID, title, detail)
+local function farmRow(frame, farm, itemID, heading, detail)
   if itemID then frame.icon:SetItem(itemID) else frame.icon:SetCoin() end
-  frame.title:SetText(title)
+  frame.title:SetText(heading)
   frame.detail:SetText(detail)
   frame.pin:SetActive(farm.x ~= nil)
   frame.pin:SetScript("OnClick", function() pin(farm) end)

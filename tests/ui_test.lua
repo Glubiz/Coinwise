@@ -825,9 +825,9 @@ test("every price item and discovery fits when selected", function()
   for _, tab in ipairs({ "Price timing", "Discoveries" }) do
     click(auction(), tab)
     m.wait()
-    local shown = rows(auction())
-    assert(#shown > 0, tab .. " has no rows")
-    for _, row in ipairs(shown) do
+    local cards = rows(auction())
+    assert(#cards > 0, tab .. " has no rows")
+    for _, row in ipairs(cards) do
       row.scripts.OnClick(row)
       m.wait()
       layout(auction(), tab .. " row")

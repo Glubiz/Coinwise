@@ -342,10 +342,10 @@ function Scout.find(args)
     end
   end
   -- How crowded a market is does not depend on gold, so these plays are planned without the limit.
-  local money = a.P.money
+  local carried = a.P.money
   a.P.money = nil
   a.plays, a.listed = ownPlays(a), {}
-  a.P.money = money
+  a.P.money = carried
   for i, play in ipairs(a.plays) do a.listed[i] = a.P:listed(play.itemID) end
   table.sort(a.listed)
   a.mid = ns.Stats.median(a.listed)
