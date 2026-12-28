@@ -98,9 +98,9 @@ local function install(m)
     GetContainerNumSlots = function(bag) return bag == 0 and #m.slots or 0 end,
     GetContainerItemInfo = function(_, slot) return m.slots[slot] end,
     UseContainerItem = function() end,
-    PickupContainerItem = function() end,
+    PickupContainerItem = function(_, slot) m.cursor = not m.cursor and m.slots[slot] and m.slots[slot].itemID or nil end,
   }
-  _G.PickupMerchantItem = function() end
+  _G.PickupMerchantItem = function() m.cursor = nil end
   _G.GetCursorInfo = function() if m.cursor then return "item", m.cursor end end
   _G.ERR_VENDOR_NOT_INTERESTED = "The merchant doesn't want that item."
   _G.GetNumBuybackItems = function() return #m.buyback end

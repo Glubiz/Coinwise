@@ -1,8 +1,9 @@
 local _, ns = ...
 
 local TRIED_SECONDS = 3
--- The buyback list as last read while a merchant is open, and the bag item last used or picked up there.
-local sold, tried
+-- The buyback list as last read while a merchant is open, the sale attempts not yet answered (item to time),
+-- and the bag item on the cursor.
+local sold, attempts, picked = nil, {}, nil
 
 local function learn(itemID, unit)
   if ns.App.db.vendorSeen[itemID] == unit then return false end
@@ -31,7 +32,7 @@ local function checkSales()
   for key, entry in pairs(now) do
     if entry.count > (sold[key] and sold[key].count or 0) then
       changed = learn(entry.itemID, entry.unit) or changed
-      tried = nil
+      attempts[entry.itemID] = nil
     end
   end
   sold = now
@@ -52,34 +53,59 @@ end
 
 local function try(bag, slot)
   local info = sold and C_Container.GetContainerItemInfo(bag, slot)
-  if info then tried = { itemID = info.itemID, t = GetTime() } end
+  if info then attempts[info.itemID] = GetTime() end
 end
 
 hooksecurefunc(C_Container, "UseContainerItem", try)
-hooksecurefunc(C_Container, "PickupContainerItem", try)
--- Dropping a dragged item on the merchant.
-hooksecurefunc("PickupMerchantItem", function(index)
-  if index == 0 and tried then tried.t = GetTime() end
+hooksecurefunc(C_Container, "PickupContainerItem", function()
+  local kind, itemID = GetCursorInfo()
+  picked = sold and kind == "item" and itemID or nil
 end)
+-- Dropping a dragged item on the merchant or on one of its goods.
+hooksecurefunc("PickupMerchantItem", function()
+  if picked then attempts[picked] = GetTime() end
+  picked = nil
+end)
+
+-- The error names no item, so it counts only when one attempt can have caused it.
+local function refused()
+  local only, outstanding = nil, 0
+  for itemID, t in pairs(attempts) do
+    if GetTime() - t <= TRIED_SECONDS then
+      only, outstanding = itemID, outstanding + 1
+    else
+      attempts[itemID] = nil
+    end
+  end
+  if outstanding > 1 then return nil end
+  if only then
+    attempts[only] = nil
+    return only
+  end
+  local kind, held = GetCursorInfo()
+  return kind == "item" and held or nil
+end
 
 ns.Events.on("UI_ERROR_MESSAGE", function(_, message)
   if not sold or ns.Events.secret(message) or message ~= ERR_VENDOR_NOT_INTERESTED then return end
-  local itemID = tried and GetTime() - tried.t <= TRIED_SECONDS and tried.itemID
-  if not itemID then
-    local kind, held = GetCursorInfo()
-    itemID = kind == "item" and held
-  end
-  tried = nil
+  local itemID = refused()
   if itemID and learn(itemID, 0) then ns.Events.fire("DATA_CHANGED") end
 end)
 
+-- Every buyback entry was a real sale, so one made as the last merchant closed still counts. It says nothing
+-- about an item already observed.
 ns.Events.on("MERCHANT_SHOW", function()
-  sold, tried = buyback(), nil
+  sold, attempts, picked = buyback(), {}, nil
+  local changed = false
+  for _, entry in pairs(sold) do
+    if not ns.App.db.vendorSeen[entry.itemID] then changed = learn(entry.itemID, entry.unit) or changed end
+  end
+  if changed then ns.Events.fire("DATA_CHANGED") end
   checkBags()
 end)
 ns.Events.on("MERCHANT_UPDATE", checkSales)
 ns.Events.on("PLAYER_MONEY", checkSales)
-ns.Events.on("MERCHANT_CLOSED", function() sold, tried = nil, nil end)
+ns.Events.on("MERCHANT_CLOSED", function() sold, attempts, picked = nil, {}, nil end)
 ns.Events.on("BAG_UPDATE_DELAYED", checkBags)
 
 local function offers(known)

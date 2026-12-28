@@ -83,6 +83,19 @@ local function find(a, fields)
   a.finds[#a.finds + 1] = fields
 end
 
+-- How many of a vendor's item, up to `most`, the gold and the limit on unsold goods allow, and why not all.
+local function affordable(a, itemID, price, most)
+  local qty, why = most, nil
+  if price * qty > a.P:cash() then qty, why = math.floor(a.P:cash() / price), ns.Deals.NO_GOLD end
+  if qty < 1 or a.P:fits(itemID, qty, price * qty, 0, true) then return qty, why end
+  local low, high = 0, qty - 1
+  while low < high do
+    local middle = math.ceil((low + high) / 2)
+    if a.P:fits(itemID, middle, price * middle, 0, true) then low = middle else high = middle - 1 end
+  end
+  return low, ns.Deals.RISKY
+end
+
 -- How this player can get the item at a profit, or nil.
 local function source(a, itemID, unit)
   local recipe = a.recipeOf[itemID]
@@ -93,11 +106,12 @@ local function source(a, itemID, unit)
   local net = a.P:net(itemID, unit, 1)
   local demand = math.floor(a.P:wanted(itemID))
   local item, seller = a.offers[itemID], a.sellers[itemID]
-  if item and demand > 0 and ns.Deals.pays(net - item.price, item.price) and item.price <= a.P:cash() then
-    local qty = item.stock and math.min(demand, item.stock) or demand
-    if item.price > 0 then qty = math.min(qty, math.floor(a.P:cash() / item.price)) end
-    return { gain = net - item.price, unit = "each", score = (net - item.price) * qty, place = place(seller),
-      how = (seller.name or "A vendor") .. " sells it." }
+  if item and demand > 0 and ns.Deals.pays(net - item.price, item.price) then
+    local qty, short = affordable(a, itemID, item.price, item.stock and math.min(demand, item.stock) or demand)
+    if qty > 0 then
+      return { gain = net - item.price, unit = "each", score = (net - item.price) * qty, place = place(seller),
+        how = (seller.name or "A vendor") .. " sells it." .. (short and " " .. short or "") }
+    end
   end
   local mob = a.droppedBy[itemID]
   if mob and demand > 0 then
@@ -179,14 +193,19 @@ local function chain(a, recipe)
   if not anyMakeable then return end
 
   local limit = math.min(ns.Deals.MAX_CRAFTS, math.floor(a.P:wanted(recipe.itemID) / yield))
-  local crafts, cost, worth, made, short = 0, 0, 0, nil, false
+  local crafts, cost, worth, made, short = 0, 0, 0, nil, nil
   while crafts < limit do
     local basket, parts = chainBasket(a, recipe, crafts + 1)
     if not basket then break end
     local nextWorth = a.P:net(recipe.itemID, unit, (crafts + 1) * yield)
     local added = basket.cost - cost
     if not ns.Deals.pays(nextWorth - worth - added, added) then break end
-    short = basket.cost - basket.ownedCost > a.P:cash()
+    local cash = basket.cost - basket.ownedCost
+    if cash > a.P:cash() then
+      short = ns.Deals.NO_GOLD
+    elseif not a.P:fits(recipe.itemID, (crafts + 1) * yield, cash, basket.paidCost, true) then
+      short = ns.Deals.RISKY
+    end
     if short then break end
     crafts, cost, worth, made = crafts + 1, basket.cost, nextWorth, parts
   end
@@ -199,7 +218,7 @@ local function chain(a, recipe)
     kind = "chain", itemID = recipe.itemID, gain = worth - cost, unit = "for " .. crafts * yield,
     title = "Make " .. list .. " yourself for " .. a.P:name(recipe.itemID),
     why = "Crafting " .. list .. " costs less than buying it. " .. crafts .. " crafts sold at about " ..
-      money(unit) .. " each." .. (short and " " .. ns.Deals.NO_GOLD or ""),
+      money(unit) .. " each." .. (short and " " .. short or ""),
     evidence = a.P:usual(recipe.itemID).n .. " days of prices",
   })
 end
@@ -211,8 +230,8 @@ local function merchantFind(a, itemID)
 
   local qty = math.floor(a.P:wanted(itemID))
   if item.stock then qty = math.min(qty, item.stock) end
-  local short = item.price * qty > a.P:cash()
-  if short then qty = math.floor(a.P:cash() / item.price) end
+  local short
+  qty, short = affordable(a, itemID, item.price, qty)
   if qty < 1 then return end
   local gain = a.P:net(itemID, unit, qty) - item.price * qty
   if not ns.Deals.pays(gain, item.price * qty) then return end
@@ -220,7 +239,7 @@ local function merchantFind(a, itemID)
   local why = (seller.name or "A vendor") .. " sells it for " .. money(item.price) .. ", the auction house pays about " ..
     money(unit) .. "."
   if item.stock then why = why .. " Stock is limited to " .. item.stock .. " at a time." end
-  if short then why = why .. " " .. ns.Deals.NO_GOLD end
+  if short then why = why .. " " .. short end
   find(a, {
     kind = "merchant", itemID = itemID, gain = gain, unit = "for " .. qty, place = place(seller), why = why,
     title = "Buy " .. qty .. " x " .. a.P:name(itemID) .. " from a vendor and sell it",
@@ -294,9 +313,8 @@ local function mobs(a)
   end
 end
 
--- The same play within the gold carried, or nil when not even one unit is affordable.
+-- The same play within your gold and limit, or nil when not even one unit fits.
 local function payable(a, play)
-  if play.cash <= a.P:cash() then return play end
   if play.kind == "flip" then
     local flip = ns.Deals.flip(a.P, play.itemID)
     return flip

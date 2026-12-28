@@ -165,6 +165,8 @@ end)
 
 test("the plan survives buying with the last of the gold, in the mail and after", function()
   local ns, m, market = cheapReagent()
+  -- The gold cap alone: the limit on unsold goods has its own tests.
+  ns.Pricing.RISK_PERCENT = 100
   m.money = 11000
   buyCheap(ns, market)
   m.money = 1000
@@ -176,7 +178,8 @@ test("the plan survives buying with the last of the gold, in the mail and after"
 end)
 
 test("a gold change replans at once and redraws once for a burst", function()
-  local ns, m = cheapReagent()
+  local ns, m, market = cheapReagent()
+  market.sales[3] = { { t = m.now, count = 200, gross = 0 } }
   ns.App.char().recipes[9] = RECIPE
   local function crafts() return ns.App.plays("town", 60).ranked[1] end
   m.fire("AUCTION_HOUSE_SHOW")
@@ -196,7 +199,8 @@ test("a gold change replans at once and redraws once for a burst", function()
 end)
 
 test("away from the auction house a gold change waits for it to open", function()
-  local ns, m = cheapReagent()
+  local ns, m, market = cheapReagent()
+  market.sales[3] = { { t = m.now, count = 200, gross = 0 } }
   ns.App.char().recipes[9] = RECIPE
   m.money = 0
   eq(ns.App.plays("town", 60).ranked[1], nil)
@@ -209,6 +213,43 @@ test("away from the auction house a gold change waits for it to open", function(
   m.fire("AUCTION_HOUSE_CLOSED")
   m.fire("AUCTION_HOUSE_SHOW")
   eq(#m.messages.DATA_CHANGED, 1)
+end)
+
+test("a craft held to 10% of your gold stays whole after buying a reagent", function()
+  local ns, m, market = cheapReagent()
+  m.money = 40000
+  local function craft()
+    local p = ns.Deals.craft(ns.App.pricing(), RECIPE)
+    return { p.qty, p.cash }
+  end
+  eq(craft(), { 3, 3300 })
+  market.latest[1].tiers[1][2] = 14
+  m.money = 37000
+  ns.Events.fire("BUY_DONE", 1, 6, 3000)
+  eq(craft(), { 3, 300 })
+  m.bags[1] = 6
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(craft(), { 3, 300 })
+end)
+
+test("the neutral market is planned with its own cut", function()
+  local ns, m = mock.boot()
+  eq(ns.App.pricing().cut, 0.05)
+  m.mapID = 1434
+  m.fire("AUCTION_HOUSE_SHOW")
+  eq(ns.App.pricing().cut, 0.15)
+end)
+
+test("a saved vendor price is refreshed once a session, without asking the server again", function()
+  local ns, m = mock.boot()
+  ns.App.db.items[5] = { name = "Ore", vendor = 900, stack = 20, commodity = true }
+  eq(ns.Items.get(5).vendor, 900)
+  m.itemInfo[5] = { name = "Ore", vendor = 7 }
+  eq({ ns.Items.get(5).vendor, ns.Items.get(5).commodity, #m.messages.DATA_CHANGED }, { 7, true, 0 })
+  m.timers[1][2]()
+  eq(#m.messages.DATA_CHANGED, 1)
+  m.itemInfo[5] = { name = "Ore", vendor = 9 }
+  eq({ ns.Items.get(5).vendor, m.count("RequestLoadItemDataByID") }, { 7, 0 })
 end)
 
 test("the paid record shrinks with the stock and never outlives it", function()

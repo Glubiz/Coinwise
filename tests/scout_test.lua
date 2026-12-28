@@ -65,6 +65,12 @@ test("scarce only when this player can get it", function()
   eq(ofKind(find(w, { merchants = merchants }), "scarce")[1].place.name, "Ann")
 end)
 
+-- Enough of your own sales that the limit on unsold goods is out of the way.
+local function sold(w, id, count)
+  w.market.sales[id] = { { t = h.NOW, count = count or 200, gross = 0 } }
+  return w
+end
+
 local function chainWorld(partPrice)
   local w = h.world()
   w.put(1, { tiers = { { 10000, 100 } }, days = 6 })
@@ -270,8 +276,8 @@ test("a chain under 10% or past your gold is not a find", function()
   end
   eq(ofKind(find(dearReagent(3300)), "chain"), {})
   eq(#ofKind(find(dearReagent(3200)), "chain"), 1)
-  eq(ofKind(find(rich(chainWorld(1000), 1999)), "chain"), {})
-  local f = ofKind(find(rich(chainWorld(1000), 6000)), "chain")[1]
+  eq(ofKind(find(rich(sold(chainWorld(1000), 1), 1999)), "chain"), {})
+  local f = ofKind(find(rich(sold(chainWorld(1000), 1), 6000)), "chain")[1]
   eq({ f.unit, f.why:find("That is all your gold pays for.", 1, true) ~= nil }, { "for 3", true })
 end)
 
@@ -279,6 +285,7 @@ test("a merchant find needs 10% and the gold for it", function()
   local w, extra = merchantWorld(700, 6)
   eq(ofKind(find(w, extra), "merchant"), {})
   w, extra = merchantWorld(600, 6)
+  sold(w, 1)
   eq(ofKind(find(rich(w, 599), extra), "merchant"), {})
   local f = ofKind(find(rich(w, 1300), extra), "merchant")[1]
   eq({ f.unit, f.why:find("That is all your gold pays for.", 1, true) ~= nil }, { "for 2", true })
@@ -287,6 +294,7 @@ end)
 test("a vendor source needs 10% and the gold for one", function()
   local function source(price, money)
     local w = rich(scarceWorld(9, 5), money)
+    if money then sold(w, 1) end
     local merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [1] = { price = price } } } }
     return ofKind(find(w, { merchants = merchants }), "scarce")[1]
   end
@@ -301,6 +309,7 @@ test("how crowded the market is does not depend on your gold", function()
   local function crowd(money)
     local w = rich(quietWorld(100), money)
     w.put(60, { tiers = { { 1000, 40 } }, days = 6 })
+    sold(w, 60)
     local merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [60] = { price = 1 } } } }
     return ofKind(find(w, { merchants = merchants }), "merchant")[1].crowd
   end
@@ -311,6 +320,8 @@ end)
 local function fewListed(money)
   local w = quietWorld(40)
   w.put(1, { tiers = { { 1000, 40 } }, days = 6 })
+  -- 38 sold in two weeks is demand for 4.
+  sold(w, 1, 38)
   w.put(51, { tiers = { { 500, 1000 } } })
   for i = 2, 5 do
     w.put(i, { tiers = { { 1000, 400 } }, days = 6 })
@@ -325,4 +336,18 @@ test("a quiet find is the play your gold pays for, out of all the profitable one
   eq({ f.itemID, f.play.qty, f.play.cash, f.unit, f.gain == f.play.gain }, { 1, 2, 20, "for 2", true })
   eq(w.P.money, 25)
   eq(fewListed(9), nil)
+end)
+
+test("discoveries that suggest buying keep to 10% of your gold", function()
+  local risky = "Limited to 10% of your gold until you have sold this yourself."
+  local w, extra = merchantWorld(100, 6)
+  local f = ofKind(find(rich(w, 10000), extra), "merchant")[1]
+  eq({ f.unit, f.why:find(risky, 1, true) ~= nil }, { "for 10", true })
+  eq(ofKind(find(rich(w, 999), extra), "merchant"), {})
+  f = ofKind(find(rich(chainWorld(1000), 100000)), "chain")[1]
+  eq({ f.unit, f.why:find(risky, 1, true) ~= nil }, { "for 5", true })
+  w = scarceWorld(9, 5)
+  local merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [1] = { price = 100 } } } }
+  eq(ofKind(find(rich(w, 999), { merchants = merchants }), "scarce"), {})
+  eq(#ofKind(find(rich(w, 1000), { merchants = merchants }), "scarce"), 1)
 end)

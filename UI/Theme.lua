@@ -310,8 +310,9 @@ local function saleNote(play)
   if vendorSale(play) then return nil end
   local gross, cut = play.sum[1].copper, play.sum[2].copper
   local back = play.cash + (play.ownedCost or 0) + play.gain
-  if back == gross + cut then return "After the 5% cut." end
-  return "After the 5% cut and an allowance for not selling."
+  local after = "After the " .. math.floor(play.cut * 100 + 0.5) .. "% cut"
+  if back == gross + cut then return after .. "." end
+  return after .. " and an allowance for not selling."
 end
 
 -- The gold a play takes out of the bags, for places without the three figures.

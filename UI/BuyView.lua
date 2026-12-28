@@ -200,7 +200,8 @@ local function buyItems(P, result)
   -- Totals skip a play that wants listings or own materials already counted, or gold the plays above it spend.
   for _, plays in ipairs({ result.first, result.ranked }) do
     for _, play in ipairs(plays) do
-      local free = play.buys[1] ~= nil
+      -- A test is one unit that may earn nothing, so it is in neither total.
+      local free = play.buys[1] ~= nil and not play.test
       for _, buy in ipairs(play.buys) do
         if summed[buy.itemID] then free = false end
       end
@@ -354,7 +355,7 @@ local function drawDetail(P, item)
   w.limit:SetText(limit)
   w.figures:SetPlay(play)
   local note = Theme.figuresNote(play)
-  if play.limitWhy == ns.Deals.NO_GOLD then note = (note == "" and "" or note .. " ") .. play.limitWhy end
+  if play.limitWhy == ns.Deals.NO_GOLD or play.limitWhy == ns.Deals.RISKY then note = (note == "" and "" or note .. " ") .. play.limitWhy end
   w.note:SetText(note)
   w.sure:SetText(Theme.coins(play.sure))
   local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +
@@ -431,7 +432,12 @@ local function drawBuy()
   w.spend:SetText(current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
     ", if it all sells.") or "")
 
-  local skips = ns.Ranker.skips(P, skipIDs(counted))
+  -- A tested item you still hold comes first: selling it costs nothing and proves the price.
+  local skips = {}
+  for _, itemID in ipairs(ns.Stats.sortedKeys(result.sellFirst or {})) do
+    skips[#skips + 1], counted[itemID] = { itemID = itemID, reason = ns.Deals.SELL_FIRST }, true
+  end
+  for _, skip in ipairs(ns.Ranker.skips(P, skipIDs(counted))) do skips[#skips + 1] = skip end
   drawSkips(P, skips)
 
   w.detail:SetShown(current ~= nil)

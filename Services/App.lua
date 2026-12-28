@@ -54,7 +54,7 @@ function App.pricing()
   local key, paid = App.marketKey(), App.char().paid
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = paid and paid[key], money = GetMoney(),
-    vendorSeen = App.db.vendorSeen, unpriced = ns.Items.unpriced })
+    vendorSeen = App.db.vendorSeen, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
 function App.context(minutes)

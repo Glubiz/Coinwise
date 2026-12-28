@@ -18,10 +18,48 @@ local function byGph(a, b)
   return a.id < b.id
 end
 
+-- Plays selling the same item share its limit: a later one stays only if both fit together.
+local function share(P, taken, list)
+  local kept = {}
+  for _, play in ipairs(list) do
+    local risk, before = play.risk, taken[play.itemID]
+    local sum = risk
+    if risk and before then
+      sum = { units = before.units + risk.units, cash = before.cash + risk.cash, sunk = before.sunk + risk.sunk,
+        sales = before.sales and risk.sales }
+    end
+    if not before or not sum or P:fits(play.itemID, sum.units, sum.cash, sum.sunk, sum.sales) then
+      kept[#kept + 1] = play
+      -- Farms name no item and risk nothing.
+      if risk then taken[play.itemID] = sum end
+    end
+  end
+  return kept
+end
+
+-- The cheapest test of each item, best first. Only the ones shown are checked against the game's tooltip.
+local function shownTests(P, tests)
+  local cheapest = {}
+  for _, test in ipairs(tests) do
+    local other = cheapest[test.itemID]
+    if not other or test.cash < other.cash or (test.cash == other.cash and byGph(test, other)) then
+      cheapest[test.itemID] = test
+    end
+  end
+  local ordered, shown = {}, {}
+  for _, test in pairs(cheapest) do ordered[#ordered + 1] = test end
+  table.sort(ordered, byGph)
+  for _, test in ipairs(ordered) do
+    if #shown == TESTS then break end
+    if P:vendorSellable(test.itemID) then shown[#shown + 1] = test end
+  end
+  return shown
+end
+
 function Ranker.plays(args)
   local P, char = args.P, args.char or {}
   local limit = args.minutes and args.minutes * 60
-  local first, ranked, tests = {}, {}, {}
+  local first, ranked, tests, sellFirst = {}, {}, {}, {}
 
   local function add(list, play)
     if not play or (limit and play.seconds > limit) then return end
@@ -35,7 +73,9 @@ function Ranker.plays(args)
     if recipe.cooldown then
       add(first, ns.Deals.cooldown(P, recipe, (char.cooldowns or {})[recipeID], args.now))
     else
-      local auction, vendor = ns.Deals.craft(P, recipe, opts), ns.Deals.craftVendor(P, recipe, opts)
+      local auction = ns.Deals.craft(P, recipe, opts)
+      local vendor, why = ns.Deals.craftVendor(P, recipe, opts)
+      if why == ns.Deals.SELL_FIRST then sellFirst[recipe.itemID] = true end
       if vendor and vendor.test then
         add(ranked, auction)
         add(ranked, vendor)
@@ -47,7 +87,9 @@ function Ranker.plays(args)
 
   -- Both kinds of flip buy the same listings, so only the larger one is offered.
   for itemID in pairs(P.market.latest) do
-    local flip, vendorFlip = ns.Deals.flip(P, itemID), ns.Deals.vendorFlip(P, itemID)
+    local flip = ns.Deals.flip(P, itemID)
+    local vendorFlip, why = ns.Deals.vendorFlip(P, itemID)
+    if why == ns.Deals.SELL_FIRST then sellFirst[itemID] = true end
     if flip and vendorFlip then
       add(ranked, not vendorFlip.test and vendorFlip.gain >= flip.gain and vendorFlip or flip)
     else
@@ -73,9 +115,11 @@ function Ranker.plays(args)
     return a.id < b.id
   end)
   table.sort(ranked, byGph)
-  table.sort(tests, byGph)
-  for i = 1, math.min(TESTS, #tests) do ranked[#ranked + 1] = tests[i] end
-  return { first = first, ranked = ranked, worthTrying = worthTrying }
+  local taken = {}
+  first = share(P, taken, first)
+  ranked = share(P, taken, ranked)
+  for _, test in ipairs(shownTests(P, share(P, taken, tests))) do ranked[#ranked + 1] = test end
+  return { first = first, ranked = ranked, worthTrying = worthTrying, sellFirst = sellFirst }
 end
 
 function Ranker.buys(result)

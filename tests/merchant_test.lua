@@ -59,9 +59,8 @@ test("a sale proves the price paid per unit, and the newest observation wins", f
   eq(ns.App.pricing():vendorProven(5530), true)
 end)
 
-test("buying, mail money and earlier sales prove nothing", function()
+test("buying and mail money prove nothing", function()
   local ns, m = ready()
-  m.buyback = { { id = 7, price = 50, qty = 1 } }
   m.fire("MERCHANT_SHOW")
   m.money = m.money - 500
   m.fire("PLAYER_MONEY")
@@ -116,4 +115,29 @@ test("a loaded item whose tooltip has no sell price is not offered to a vendor",
   eq(P:vendorSellable(2), true)
   eq({ P:vendorSellable(1), P:vendorSellable(2), P:vendorSellable(2) }, { true, false, false })
   eq({ P:vendor(2), m.count("GetItemByID") }, { 0, 3 })
+end)
+
+test("a sale made as the last merchant closed is learned at the next, without undoing a refusal", function()
+  local ns, m = ready()
+  ns.App.db.vendorSeen[8] = 0
+  m.buyback = { { id = 7, price = 50, qty = 1 }, { id = 8, price = 60, qty = 1 } }
+  m.fire("MERCHANT_SHOW")
+  eq(ns.App.db.vendorSeen, { [7] = 50, [8] = 0 })
+end)
+
+test("two attempts at once leave a refusal unrecorded", function()
+  local ns, m = ready()
+  m.slots = { { itemID = 7 }, { itemID = 8 } }
+  m.fire("MERCHANT_SHOW")
+  C_Container.UseContainerItem(0, 1)
+  C_Container.UseContainerItem(0, 2)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  eq(ns.App.db.vendorSeen, {})
+  m.advance(10)
+  C_Container.PickupContainerItem(0, 2)
+  m.advance(10)
+  PickupMerchantItem(4)
+  m.fire("UI_ERROR_MESSAGE", 1, ERR_VENDOR_NOT_INTERESTED)
+  eq(ns.App.db.vendorSeen, { [8] = 0 })
 end)

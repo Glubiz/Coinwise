@@ -13,6 +13,13 @@ Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
 -- Percent a craft, a price step or a whole play must earn over what it costs.
 Deals.MIN_RETURN = 10
 Deals.NO_GOLD = "That is all your gold pays for."
+Deals.RISKY = "Limited to " .. ns.Pricing.RISK_PERCENT .. "% of your gold until you have sold this yourself."
+Deals.SELL_FIRST = "You have one. Sell it to a vendor before getting more."
+local TOO_RISKY = "Buying it would put over " .. ns.Pricing.RISK_PERCENT ..
+  "% of your gold at risk before you have sold it yourself."
+local TEST_DEAR = "One costs over " .. ns.Pricing.TEST_PERCENT ..
+  "% of your gold, too much to test a price that is not proven."
+local ONE_VERSION = "One at a time: versions of this item share an ID."
 local NOT_PROVEN = "Not proven. Try one before you buy more."
 local PAID_BEFORE = "A vendor has paid you this price before."
 
@@ -56,10 +63,16 @@ local function play(P, fields)
   return fields
 end
 
+-- A test of an unproven vendor price has to be cheap, on top of the limit on what you never sold.
+local function testFits(P, itemID, units, cash, sunk)
+  if P.money and cash * 100 > P.money * ns.Pricing.TEST_PERCENT then return false end
+  return P:fits(itemID, units, cash, sunk)
+end
+
 -- Auction sale of a batch: the rows of the sum, and the copper expected back.
 local function auctionSale(P, itemID, unit, units)
   local gross = unit * units
-  local cut = math.floor(gross * ns.Pricing.CUT)
+  local cut = math.floor(gross * P.cut)
   local net = P:net(itemID, unit, units)
   local sum = {
     { label = "Sales at " .. money(unit) .. " each", copper = gross },
@@ -73,13 +86,15 @@ end
 -- Uses your own stock first, then buys from the cheaper of the auction ladder and a vendor.
 -- Nil when there is not enough.
 function Deals.shop(P, needs)
-  local basket = { cost = 0, vendorCost = 0, ownedCost = 0, buys = {}, vendor = {}, owned = {} }
+  local basket = { cost = 0, vendorCost = 0, ownedCost = 0, paidCost = 0, buys = {}, vendor = {}, owned = {} }
   for _, itemID in ipairs(ns.Stats.sortedKeys(needs)) do
     local need = needs[itemID]
     local held = math.min(need, P:owned(itemID))
     if held > 0 then
       basket.owned[#basket.owned + 1] = { itemID = itemID, qty = held }
       basket.ownedCost = basket.ownedCost + P:ownedValue(itemID, held)
+      local record = P.paid[itemID]
+      if record then basket.paidCost = basket.paidCost + record.unit * math.min(held, record.qty) end
       need = need - held
     end
     local latest = P.market.latest[itemID]
@@ -110,8 +125,8 @@ local function needsFor(recipe, crafts)
   return needs
 end
 
--- Adds crafts one at a time while the next one still earns enough and the gold lasts.
-local function batch(P, recipe, limit, limitWhy, value)
+-- Adds crafts one at a time while the next one still earns enough, the gold lasts and `fits` allows it.
+local function batch(P, recipe, limit, limitWhy, value, fits)
   local crafts, basket, worth = 0, nil, 0
   while crafts < limit do
     local nextBasket = Deals.shop(P, needsFor(recipe, crafts + 1))
@@ -125,7 +140,9 @@ local function batch(P, recipe, limit, limitWhy, value)
     if not Deals.pays(gain, added) then
       return crafts, basket, worth, "The next one would earn less than " .. Deals.MIN_RETURN .. "% on its materials."
     end
-    if nextBasket.cost - nextBasket.ownedCost > P:cash() then return crafts, basket, worth, Deals.NO_GOLD end
+    local cash = nextBasket.cost - nextBasket.ownedCost
+    if cash > P:cash() then return crafts, basket, worth, Deals.NO_GOLD end
+    if fits and not fits(crafts + 1, cash, nextBasket.paidCost) then return crafts, basket, worth, Deals.RISKY end
     crafts, basket, worth = crafts + 1, nextBasket, nextWorth
   end
   return crafts, basket, worth, limitWhy
@@ -166,6 +183,11 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
   fields.town, fields.buys = true, basket.buys
   fields.cash = basket.cost - basket.ownedCost
+  -- What plays selling the same item have to share; a proven vendor sale risks nothing.
+  if fields.confidence ~= "vendor" or fields.test then
+    fields.risk = { units = crafts * (recipe.min or 1), cash = fields.cash, sunk = basket.paidCost,
+      sales = not fields.test }
+  end
   fields.owned, fields.ownedCost, fields.vendorCost = basket.owned, basket.ownedCost, basket.vendorCost
   if fields.confidence == "vendor" and not fields.test and #basket.buys > 0 then
     fields.sure = PAID_BEFORE .. " The material listings may be gone."
@@ -188,12 +210,14 @@ function Deals.craft(P, recipe, opts)
 
   local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
     return P:net(itemID, unit, n * yield)
+  end, function(n, cash, sunk)
+    return P:fits(itemID, n * yield, cash, sunk, true)
   end)
   if crafts == 0 then return nil end
 
   local sum = auctionSale(P, itemID, unit, crafts * yield)
   return craftPlay(P, recipe, "craft", crafts, basket, {
-    gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy,
+    gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy, cut = P.cut,
     reason = "Sells for about " .. money(unit) .. " each on the auction house.",
   })
 end
@@ -206,10 +230,15 @@ function Deals.craftVendor(P, recipe, opts)
   local limit, why = craftLimit(recipe, opts)
   local test = not P:vendorProven(itemID)
   if test and limit > 1 then limit, why = 1, "One craft only, until a vendor has paid for this." end
+  if not test and limit > 1 and not P:commodity(itemID) then limit, why = 1, ONE_VERSION end
   local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
     return price * n * yield
   end)
-  if crafts == 0 or not P:vendorSellable(itemID) then return nil end
+  if crafts == 0 then return nil end
+  if test then
+    if P:held(itemID) > 0 then return nil, Deals.SELL_FIRST end
+    if not testFits(P, itemID, yield, basket.cost - basket.ownedCost, basket.paidCost) then return nil, TEST_DEAR end
+  end
 
   return craftPlay(P, recipe, "craftvendor", crafts, basket, {
     gain = worth - basket.cost, confidence = "vendor", limitWhy = limitWhy, test = test or nil,
@@ -237,10 +266,12 @@ function Deals.cooldown(P, recipe, readyAt, now)
     sum = { vendorRow(P, itemID, vendor, worth) }
     reason = "A vendor pays more than the materials cost."
   end
-  if not Deals.pays(worth - basket.cost, basket.cost) or basket.cost - basket.ownedCost > P:cash() then return nil end
+  local cash = basket.cost - basket.ownedCost
+  if not Deals.pays(worth - basket.cost, basket.cost) or cash > P:cash() then return nil end
+  if confidence ~= "vendor" and not P:fits(itemID, yield, cash, basket.paidCost, true) then return nil end
 
   return craftPlay(P, recipe, "cooldown", 1, basket,
-    { gain = worth - basket.cost, confidence = confidence, sum = sum, reason = reason })
+    { gain = worth - basket.cost, confidence = confidence, sum = sum, reason = reason, cut = P.cut })
 end
 
 -- Buys whole cheap price steps only: what is left behind would be the competition.
@@ -272,6 +303,10 @@ function Deals.flip(P, itemID)
         limitWhy, whyNone = Deals.NO_GOLD, "You do not carry enough gold to buy it."
         break
       end
+      if not P:fits(itemID, qty, cost, 0, true) then
+        limitWhy, whyNone = Deals.RISKY, TOO_RISKY
+        break
+      end
       best = { gain = gain, qty = qty, cost = cost, unit = unit, maxUnit = tier[1] }
     elseif gain > 0 and not whyNone then
       whyNone = "Cheap, but relisting would earn less than " .. Deals.MIN_RETURN .. "% on what it costs."
@@ -283,7 +318,8 @@ function Deals.flip(P, itemID)
   sum[#sum + 1] = { label = "Purchase", copper = -best.cost }
   return play(P, {
     kind = "flip", itemID = itemID, qty = best.qty, gain = best.gain, seconds = AUCTION_SECONDS, town = true,
-    confidence = P:confidence(itemID), sum = sum, cash = best.cost, limitWhy = limitWhy,
+    confidence = P:confidence(itemID), sum = sum, cash = best.cost, limitWhy = limitWhy, cut = P.cut,
+    risk = { units = best.qty, cash = best.cost, sunk = 0, sales = true },
     title = "Buy " .. best.qty .. " x " .. P:name(itemID) .. " and relist",
     reason = "Listed from " .. money(low) .. ", usually " .. money(usual.mid) .. " over " .. usual.n ..
       " days of prices. Relist at " .. money(best.unit) .. ".",
@@ -297,12 +333,13 @@ function Deals.vendorFlip(P, itemID)
   local price, latest = P:vendor(itemID), P.market.latest[itemID]
   if not price or not latest or P:bound(itemID) then return nil end
   local test = not P:vendorProven(itemID)
+  local single = test or not P:commodity(itemID)
 
   local qty, cost, maxUnit, limitWhy = 0, 0, nil, nil
   for _, tier in ipairs(latest.tiers) do
     local unit = tier[1]
     if not Deals.pays(price - unit, unit) then break end
-    local offered = test and 1 or tier[2]
+    local offered = single and 1 or tier[2]
     local count = math.min(offered, math.floor((P:cash() - cost) / unit))
     if count > 0 then
       qty, cost, maxUnit = qty + count, cost + count * unit, unit
@@ -311,10 +348,11 @@ function Deals.vendorFlip(P, itemID)
       limitWhy = Deals.NO_GOLD
       break
     end
-    if test then break end
+    if single then break end
   end
+  if single and not test then limitWhy = limitWhy or ONE_VERSION end
   if qty == 0 then
-    if limitWhy then return nil, "You do not carry enough gold to buy it." end
+    if limitWhy == Deals.NO_GOLD then return nil, "You do not carry enough gold to buy it." end
     local low = P:low(itemID)
     if not low or low >= price then return nil end
     if test then
@@ -322,7 +360,10 @@ function Deals.vendorFlip(P, itemID)
     end
     return nil, "A vendor pays more, but under " .. Deals.MIN_RETURN .. "% more than it costs."
   end
-  if not P:vendorSellable(itemID) then return nil end
+  if test then
+    if P:held(itemID) > 0 then return nil, Deals.SELL_FIRST end
+    if not testFits(P, itemID, qty, cost, 0) then return nil, TEST_DEAR end
+  end
 
   local gain = price * qty - cost
   local title = "Buy " .. qty .. " x " .. P:name(itemID) .. " and sell to a vendor"
@@ -330,6 +371,7 @@ function Deals.vendorFlip(P, itemID)
   return play(P, {
     kind = "vendorflip", test = test or nil, itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
     confidence = "listing", cash = cost, limitWhy = limitWhy,
+    risk = test and { units = qty, cash = cost, sunk = 0 } or nil,
     title = title,
     reason = test and claimReason(price) or "Listed below the " .. money(price) .. " a vendor pays.",
     sum = { vendorRow(P, itemID, price, price * qty),

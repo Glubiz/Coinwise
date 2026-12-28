@@ -8,7 +8,10 @@ local SALES_DAYS = 14
 local OWN_SALES = 20
 local CHANCE = { own = 0.9, some = 0.75, guess = 0.6 }
 local DEPOSIT = 0.2
-Pricing.CUT = 0.05
+-- What the auction house keeps of a sale: faction houses, and the neutral one.
+Pricing.CUT, Pricing.NEUTRAL_CUT = 0.05, 0.15
+-- Percent of your gold one item may have at risk until your own sales vouch for it, and for a vendor price test.
+Pricing.RISK_PERCENT, Pricing.TEST_PERCENT = 10, 1
 -- One or two listings can ask anything, so they do not make a price.
 local MARKET_QTY = 3
 -- Bind on pickup and quest items (retail Enum.ItemBind values, unverified in game).
@@ -17,7 +20,7 @@ local BOUND = { [1] = true, [4] = true }
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
-    unpriced = context.unpriced or {}, usuals = {} }, Pricing)
+    unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {} }, Pricing)
 end
 
 -- Copper carried; unlimited when the context does not say.
@@ -105,9 +108,12 @@ end
 
 function Pricing:vendor(id)
   if self:vendorRefused(id) then return 0 end
-  local item = self.items[id]
-  -- A price a vendor has paid beats the one the game claims.
-  return self.seen[id] or item and item.vendor
+  local item, paid = self.items[id], self.seen[id]
+  local claim = item and item.vendor
+  if not paid then return claim end
+  -- Either may be out of date, so the lower one is planned on.
+  if claim and claim > 0 then return math.min(paid, claim) end
+  return paid
 end
 
 -- Also asks the game's tooltip, so only call it for an item about to be offered as a vendor sale.
@@ -153,7 +159,7 @@ function Pricing:net(id, unit, qty)
   -- The deposit is charged whether or not a vendor turns out to pay, so the claimed price still counts there.
   local claimed = item and item.vendor or 0
   local deposit = math.max(1, math.max(claimed, self:vendorFloor(id)) * qty * DEPOSIT)
-  return math.floor(unit * qty * (1 - Pricing.CUT) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
+  return math.floor(unit * qty * (1 - self.cut) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
 function Pricing:owned(id)
@@ -164,6 +170,24 @@ end
 function Pricing:wanted(id)
   local latest = self.market.latest[id]
   return math.max(0, self:demand(id) - self:owned(id) - (latest and latest.mine or 0))
+end
+
+-- Units you already have: bags, bank and mail, and what the last scan saw listed.
+function Pricing:held(id)
+  local latest = self.market.latest[id]
+  return self:owned(id) + (latest and latest.mine or 0)
+end
+
+-- Whether a plan that leaves you `units` more of an item stays within the limit. cash is new money and sunk what
+-- already went into its materials. With `sales`, your own sales of the item raise the limit.
+function Pricing:fits(id, units, cash, sunk, sales)
+  if not self.money or cash == 0 then return true end
+  local held = self:held(id)
+  if sales and (self:confidence(id) == "own" or held + units <= self:sold(id)) then return true end
+  local record = self.paid[id]
+  local bought = record and math.min(held, record.qty) or 0
+  local stuck = sunk + (record and record.unit * bought or 0) + (held - bought) * (cash + sunk) / units
+  return math.floor(cash + stuck + 0.5) * 100 <= math.floor(self.money + stuck + 0.5) * Pricing.RISK_PERCENT
 end
 
 -- The sale your own units would have made, and never nothing.

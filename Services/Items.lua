@@ -3,8 +3,8 @@ local _, ns = ...
 local Items = {}
 ns.Items = Items
 
-local requested = {}
-local sellLineSeen = false
+local requested, refreshed = {}, {}
+local sellLineSeen, changeQueued = false, false
 
 local function request(id)
   if requested[id] then return end
@@ -14,13 +14,26 @@ end
 
 function Items.get(id)
   local known = ns.App.db.items[id]
-  if known and known.name then return known end
+  if known and known.name and refreshed[id] then return known end
   local name, _, _, _, _, _, _, stack, _, _, vendor, _, _, bind = C_Item.GetItemInfo(id)
   if name and name ~= "" then
-    local item = { name = name, vendor = vendor, stack = stack, bind = bind }
+    -- Saved data is checked against the client once a session, as the game changes prices.
+    refreshed[id] = true
+    local item = known or {}
+    local claim = item.vendor
+    item.name, item.vendor, item.stack, item.bind = name, vendor, stack, bind
     ns.App.db.items[id] = item
+    -- Windows look items up while drawing, so they hear of it afterwards.
+    if claim and claim ~= vendor and not changeQueued then
+      changeQueued = true
+      C_Timer.After(0, function()
+        changeQueued = false
+        ns.Events.fire("DATA_CHANGED")
+      end)
+    end
     return item
   end
+  if known and known.name then return known end
   request(id)
   return nil
 end

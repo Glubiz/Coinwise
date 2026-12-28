@@ -368,3 +368,174 @@ test("only a proven vendor price makes unsold goods worth something", function()
   eq({ net() }, { 1375, 1375 })
   eq({ net(true) }, { 1625, 1625 })
 end)
+
+local GOLD = 10000
+local RISKY = "Limited to 10% of your gold until you have sold this yourself."
+
+local function carrying(w, money, extra)
+  local context = { market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money,
+    vendorSeen = w.db.vendorSeen }
+  for key, value in pairs(extra or {}) do context[key] = value end
+  return w.ns.Pricing.new(context)
+end
+
+-- 30,000 listed against a usual 20g: 10 at 1g, 10 at 2g, 10 at 4g.
+local function glut(sold)
+  local w = h.world()
+  w.put(1, { tiers = { { GOLD, 10 }, { 2 * GOLD, 10 }, { 4 * GOLD, 10 }, { 20 * GOLD, 29970 } }, usual = 20 * GOLD,
+    days = 6, sold = sold })
+  return w
+end
+
+local function record(qty, unit)
+  return { qty = qty, unit = unit }
+end
+
+test("goods you never sold put at most 10% of your gold at risk", function()
+  local w = glut()
+  local p = w.ns.Deals.flip(carrying(w, 100 * GOLD), 1)
+  eq({ p.qty, p.cash, p.limitWhy }, { 10, 10 * GOLD, RISKY })
+  eq(w.ns.Deals.flip(carrying(w, 400 * GOLD), 1).qty, 20)
+  eq(w.ns.Deals.flip(carrying(w, 700 * GOLD), 1).qty, 30)
+  local none, why = w.ns.Deals.flip(carrying(w, 100 * GOLD - 1), 1)
+  eq({ none, why }, { nil, "Buying it would put over 10% of your gold at risk before you have sold it yourself." })
+  eq(w.ns.Deals.flip(w.P, 1).qty, 30, "no gold in the context is unlimited")
+end)
+
+test("your own sales raise the limit, and from 20 sold there is none", function()
+  local function qty(sold)
+    local w = glut(sold)
+    local p = w.ns.Deals.flip(carrying(w, 50 * GOLD), 1)
+    return p and p.qty or 0
+  end
+  eq({ qty(9), qty(10), qty(19), qty(200) }, { 0, 10, 10, 20 })
+end)
+
+test("buying a flip again does not build past the limit", function()
+  local w = glut()
+  table.remove(w.market.latest[1].tiers, 1)
+  local held = { owned = { [1] = 10 }, paid = { [1] = record(10, GOLD) } }
+  eq(w.ns.Deals.flip(carrying(w, 90 * GOLD, held), 1), nil)
+  -- Listed, so no longer carried and without a paid record.
+  w.market.latest[1].mine = 10
+  eq(w.ns.Deals.flip(carrying(w, 90 * GOLD), 1), nil)
+end)
+
+local function limited()
+  local w = h.world()
+  w.put(100, { tiers = { { 10 * GOLD, 500 } }, days = 6 })
+  w.put(200, { tiers = { { GOLD, 500 } } })
+  w.put(300, { tiers = { { GOLD, 500 } } })
+  return w, recipe(1, 100, { { 200, 1 }, { 300, 1 } })
+end
+
+test("buying one reagent of a limited craft keeps the plan whole", function()
+  local w, r = limited()
+  local p = w.ns.Deals.craft(carrying(w, 100 * GOLD), r)
+  eq({ p.qty, p.cash, p.limitWhy }, { 5, 10 * GOLD, RISKY })
+  local held = { owned = { [200] = 5 }, paid = { [200] = record(5, GOLD) } }
+  p = w.ns.Deals.craft(carrying(w, 95 * GOLD, held), r)
+  eq({ p.qty, p.cash }, { 5, 5 * GOLD })
+  held = { owned = { [200] = 5, [300] = 5 }, paid = { [200] = record(5, GOLD), [300] = record(5, GOLD) } }
+  p = w.ns.Deals.craft(carrying(w, 90 * GOLD, held), r)
+  eq({ p.qty, p.cash }, { 5, 0 })
+  eq(w.ns.Deals.cooldown(carrying(w, 19 * GOLD), r, nil, h.NOW), nil)
+  eq(w.ns.Deals.cooldown(carrying(w, 20 * GOLD), r, nil, h.NOW).cash, 2 * GOLD)
+end)
+
+test("materials you farmed are not limited", function()
+  local w, r = limited()
+  local p = w.ns.Deals.craft(carrying(w, 0, { owned = { [200] = 100, [300] = 100 } }), r)
+  eq({ p.qty, p.cash }, { 50, 0 })
+end)
+
+test("two plays selling one item share its limit", function()
+  local w = glut()
+  w.put(2, { tiers = { { GOLD / 10, 5000 } } })
+  local char = { recipes = { [1] = recipe(1, 1, { { 2, 1 } }) } }
+  local P = carrying(w, 100 * GOLD)
+  eq({ w.ns.Deals.craft(P, char.recipes[1]) ~= nil, w.ns.Deals.flip(P, 1) ~= nil }, { true, true })
+  local result = w.ns.Ranker.plays({ P = P, char = char, mode = "town", now = h.NOW })
+  eq({ #result.ranked, result.ranked[1].cash <= 10 * GOLD }, { 1, true })
+  eq(#w.ns.Ranker.plays({ P = w.P, char = char, mode = "town", now = h.NOW }).ranked, 2)
+end)
+
+local function testWorld()
+  local w = h.world()
+  w.put(1, { vendor = 200 * GOLD, tiers = { { 100 * GOLD, 5 } } })
+  w.put(2, { vendor = 300 * GOLD })
+  w.put(3, { tiers = { { 100 * GOLD, 5 } } })
+  return w, recipe(1, 2, { { 3, 1 } })
+end
+
+test("a test of an unproven vendor price costs at most 1% of your gold", function()
+  local w, r = testWorld()
+  local none, why = w.ns.Deals.vendorFlip(carrying(w, 9999 * GOLD), 1)
+  eq({ none, why }, { nil, "One costs over 1% of your gold, too much to test a price that is not proven." })
+  eq(w.ns.Deals.vendorFlip(carrying(w, 10000 * GOLD), 1).qty, 1)
+  eq((w.ns.Deals.craftVendor(carrying(w, 9999 * GOLD), r)), nil)
+  eq(w.ns.Deals.craftVendor(carrying(w, 10000 * GOLD), r).qty, 1)
+  w.db.vendorSeen[1] = 200 * GOLD
+  eq(w.ns.Deals.vendorFlip(carrying(w, 500 * GOLD), 1).qty, 5, "a proven price is exempt")
+end)
+
+test("a tested item you still hold or list is sold before more is bought", function()
+  local w, r = testWorld()
+  local function refusal(extra, deal, arg)
+    local none, why = deal(carrying(w, 100000 * GOLD, extra), arg)
+    return none == nil and why
+  end
+  local first = "You have one. Sell it to a vendor before getting more."
+  eq(refusal({ owned = { [1] = 1 } }, w.ns.Deals.vendorFlip, 1), first)
+  eq(refusal({ owned = { [2] = 1 } }, w.ns.Deals.craftVendor, r), first)
+  w.market.latest[1].mine = 1
+  eq(refusal(nil, w.ns.Deals.vendorFlip, 1), first)
+  local P = carrying(w, 100000 * GOLD)
+  eq(w.ns.Ranker.plays({ P = P, mode = "town", now = h.NOW }).sellFirst, { [1] = true })
+end)
+
+test("one item gets one test however many ways there are to it", function()
+  local w = testWorld()
+  w.put(4, { tiers = { { 10 * GOLD, 5 } } })
+  w.put(5, { tiers = { { 20 * GOLD, 5 } } })
+  local char = { recipes = { [1] = recipe(1, 1, { { 4, 1 } }), [2] = recipe(2, 1, { { 5, 1 } }) } }
+  local ids = {}
+  for _, p in ipairs(w.ns.Ranker.plays({ P = w.P, char = char, mode = "town", now = h.NOW }).ranked) do
+    if p.test then ids[#ids + 1] = p.id end
+  end
+  eq(ids, { "craftvendor:1" })
+end)
+
+test("the game is only asked about the tests that are shown", function()
+  local w = h.world()
+  for id = 1, 10 do w.put(id, { vendor = 1000 * id, tiers = { { 100, 5 } } }) end
+  local asked = {}
+  local unpriced = setmetatable({}, { __index = function(_, id) asked[id] = true end })
+  local P = carrying(w, nil, { unpriced = unpriced })
+  eq(#w.ns.Ranker.plays({ P = P, mode = "town", now = h.NOW }).ranked, 3)
+  eq(asked, { [8] = true, [9] = true, [10] = true })
+end)
+
+test("a paid price never beats a lower claim, and shared IDs stay at one unit", function()
+  local w = h.world()
+  w.put(1, { vendor = 500, proven = true, tiers = { { 100, 5 } } })
+  w.items[1].vendor = 200
+  eq({ w.P:vendor(1), w.P:vendorFloor(1) }, { 200, 200 })
+  w.items[1].vendor = 900
+  eq(w.P:vendor(1), 500)
+  w.put(2, { vendor = 500, proven = true, stack = 1, tiers = { { 100, 5 } } })
+  local p = w.ns.Deals.vendorFlip(w.P, 2)
+  eq({ p.qty, p.test, p.limitWhy }, { 1, nil, "One at a time: versions of this item share an ID." })
+  w.put(3, { tiers = { { 10, 50 } } })
+  eq(w.ns.Deals.craftVendor(w.P, recipe(1, 2, { { 3, 1 } })).qty, 1)
+end)
+
+test("the neutral auction house takes 15%", function()
+  local w = h.world()
+  w.put(1, { tiers = { { 10000, 10 }, { 16500, 500 } }, usual = 20000, days = 6 })
+  eq(w.ns.Deals.flip(w.P, 1).cut, 0.05)
+  eq(w.ns.Deals.flip(carrying(w, nil, { neutral = true }), 1), nil)
+  w.market.latest[1].tiers[2][1] = 20000
+  local p = w.ns.Deals.flip(carrying(w, nil, { neutral = true }), 1)
+  eq({ p.cut, p.sum[2].copper }, { 0.15, -30000 })
+end)

@@ -333,6 +333,8 @@ local function fill(ns, m)
   put(5, "New Thing", { { 500, 40 } }, flat(500, 2))
   put(6, "Vendor Sold Thing", { { 5000000, 100 } }, flat(5000000, 10))
   put(7, "Under Vendor Thing", { { 50, 40 } }, flat(400, 8, 50), 200)
+  -- Rich enough that the limit on unsold goods leaves these plans whole.
+  m.money = 9000000000
   db.merchants[77] = { name = "Merchant With A Long Name", zone = "Stranglethorn Vale", x = 10, y = 20,
     items = { [6] = { price = 100000 } } }
   m.level = 40
@@ -532,6 +534,7 @@ local function sharedStock(ns, m, held)
   local char = ns.App.char()
   for id = 1, 5 do
     ns.App.db.items[id] = { name = "Thing " .. id, vendor = id > 3 and 20000 or 1, stack = 20, bind = 0, commodity = true }
+    ns.App.db.vendorSeen[id] = id > 3 and 20000 or nil
   end
   for id = 2, 3 do market.latest[id] = { t = m.now, qty = 10, tiers = { { 500, 10 } } } end
   for id = 4, 5 do
@@ -631,6 +634,39 @@ test("shopping instructions and used price steps are never cut off", function()
   m.wait()
   eq(auction().h, 740, "other tabs keep their size")
   layout(auction(), "after")
+end)
+
+test("the limit on unsold goods is named where you buy, and the cut of the market in the figures", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  ns.App.db.items[1] = { name = "Thing", vendor = 1, stack = 20, bind = 0, commodity = true }
+  market.latest[1] = { t = m.now, qty = 3000, tiers = { { 10000, 10 }, { 20000, 10 }, { 200000, 2980 } } }
+  for ago = 0, 5 do ns.History.record(market.history, 1, ns.App.day() - ago, 200000, 3000) end
+  market.lastScan = m.now
+  m.money = 1000000
+  open(ns, m)
+  has(auction(), "Limited to 10% of your gold until you have sold this yourself.")
+  has(panel(), "Limited to 10% of your gold")
+  local play = ns.App.plays().ranked[1]
+  assert(ns.Theme.figuresNote(play):find("5% cut", 1, true))
+  play.cut = 0.15
+  assert(ns.Theme.figuresNote(play):find("15% cut", 1, true), ns.Theme.figuresNote(play))
+end)
+
+test("a test is in neither page total, and a held one is to be sold first", function()
+  local ns, m = boot()
+  local market = vendorDeal(ns, m, 1000000)
+  has(auction(), "Spend about")
+  ns.App.db.vendorSeen[1] = nil
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "For a vendor, price not confirmed")
+  has(auction(), "Spend about 0c to make about 0c")
+  m.bags[1] = 1
+  m.fire("BAG_UPDATE_DELAYED")
+  market.lastScan = m.now
+  m.wait()
+  has(auction(), "You have one. Sell it to a vendor before getting more.")
 end)
 
 test("gold as the limit is named beside the gold carried", function()
@@ -1661,7 +1697,7 @@ end)
 test("a plan on an unconfirmed vendor price is never worded as a sure sale", function()
   local ns, m = boot()
   confirmed(ns, false)
-  vendorDeal(ns, m, 100)
+  vendorDeal(ns, m, 10000)
   local play = ns.App.plays().ranked[1]
   eq(play.kind, "vendorflip")
   local name = "Formula: Enchant Two-Handed Weapon - Superior Impact of the Very Long Name"

@@ -23,6 +23,9 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 - It sees prices only when you scan.
 - The game's vendor prices are sometimes wrong, so until a vendor has paid you for an item, Coinwise only suggests
   testing one.
+- Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
+  vendor price at most 1%.
+- The auction house keeps 5% of a sale, the neutral one 15%.
 - Gear variants share one price, so crafted gear and other non-stacking goods get no auction play in version 1.
 - It does not buy, post or craft without a click, and it does not post auctions at all.
 - Every gain is an estimate. Prices move and auctions may not sell.
