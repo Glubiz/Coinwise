@@ -29,6 +29,8 @@ local function build()
   Theme.place(w.goOn, window, BUTTONS, 18)
   w.start = Theme.button(window, 214, 44, "accent", "Start", Runs.start)
   Theme.place(w.start, window, BUTTONS, 18)
+  w.leave = Theme.button(window, 28, 44, "plain", "X", Runs.leave)
+  Theme.place(w.leave, window, WIDTH - 10, 18)
   Bar.request = Theme.watch(window, Bar.draw, 1)
 end
 
@@ -36,6 +38,10 @@ function Bar.draw()
   local live = ns.DungeonRuns.live()
   if not live and not ns.DungeonRuns.inside() then return window:Hide() end
   local state = live and live.run.state
+  -- A run you have left can be ended at once.
+  local left = live ~= nil and not ns.DungeonRuns.inside()
+  w.leave:SetShown(left)
+  window:SetWidth(left and WIDTH + 28 or WIDTH)
   w.complete:SetShown(live ~= nil and not state)
   w.early:SetShown(live ~= nil and not state)
   w.goOn:SetShown(state ~= nil)

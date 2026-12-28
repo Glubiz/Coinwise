@@ -100,10 +100,6 @@ local function idsByName()
       if ids[item.name] == nil then ids[item.name] = id else ids[item.name] = false end
     end
   end
-  -- Dungeon gear is sold under its full name, such as "of the Bear".
-  for name, id in pairs(ns.DungeonRuns.names()) do
-    if ids[name] == nil then ids[name] = id end
-  end
   -- A shared name means the one you have listed.
   for _, records in pairs(ns.App.char().holdings) do
     for id, entry in pairs(records) do
@@ -167,7 +163,7 @@ local function read()
     for _, item in ipairs(attachments(i)) do attached[item.itemID] = (attached[item.itemID] or 0) + item.count end
   end
 
-  local ids, added
+  local ids, drops, added
   for _, mail in ipairs(mails) do
     if not mail.known and mail.returned then
       claimed[remember(market.seenMail, mail)] = true
@@ -177,7 +173,8 @@ local function read()
       added = true
     elseif not mail.known then
       ids = ids or idsByName()
-      local itemID = ids[mail.name]
+      drops = drops or ns.DungeonRuns.names()
+      local itemID, dropID = ids[mail.name], ids[mail.name] == nil and drops[mail.name]
       if itemID then
         remember(market.seenMail, mail)
         market.sales[itemID] = market.sales[itemID] or {}
@@ -185,6 +182,10 @@ local function read()
           { t = math.min(now, mail.expiry - MAIL_SECONDS), count = mail.count, gross = mail.gross })
         ns.Events.fire("AUCTION_SOLD", itemID, mail.count, mail.proceeds, mail.gross)
         added = true
+      elseif dropID then
+        -- Gear sold under its full name, such as "of the Bear", is known only from the dungeon that dropped it.
+        remember(market.seenMail, mail)
+        ns.DungeonRuns.auctioned(dropID, mail.count, 0, mail.proceeds)
       end
     end
   end

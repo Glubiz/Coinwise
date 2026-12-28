@@ -134,6 +134,10 @@ local function install(m)
       if not item then return nil end
       return item.name, nil, 1, 1, 1, "", "", item.stack or 20, "", 0, item.vendor or 1, 7, 0, item.bind or 0
     end,
+    GetItemInfoInstant = function(id)
+      local item = m.itemInfo[id] or {}
+      return id, nil, nil, nil, nil, item.class or (item.stack == 1 and 4 or 7), 0
+    end,
     GetItemIconByID = function(id) return m.icons[id] end,
     GetItemQualityByID = function(id) return m.quality[tonumber(id) or tonumber(id:match("item:(%d+)"))] end,
     GetItemQualityColor = function(quality)
@@ -193,6 +197,7 @@ local function install(m)
   _G.GetInstanceInfo = function()
     return m.place.name, m.place.kind, 1, "Normal", 5, 0, false, m.place.id, 5
   end
+  _G.UnitIsDeadOrGhost = function() return m.dead end
   _G.GetRepairAllCost = function() return m.repairCost, true end
   _G.GetNumGroupMembers = function() return m.group end
   _G.GetInventoryItemID = function(_, slot) return m.worn[slot] end
@@ -261,7 +266,7 @@ function Mock.boot(opts)
   local m = { itemCooldowns = {}, now = 1800000000, clock = 100, ms = 0, rowMs = 0, reads = 0, throttleReady = true, rows = {},
     calls = {}, printed = {}, search = {}, keyInfo = {}, fullSearch = true, quoteSeconds = 30, itemInfo = {}, recipes = {},
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
-    instance = false, place = { name = "Azeroth", kind = "none", id = 0 }, repairCost = 250, group = 0, worn = {},
+    instance = false, place = { name = "Azeroth", kind = "none", id = 0 }, repairCost = 250, group = 0, worn = {}, dead = false,
     subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
     guildWindow = false, auctions = {}, backpack = 16, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }

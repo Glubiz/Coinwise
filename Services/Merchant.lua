@@ -49,6 +49,8 @@ end
 hooksecurefunc("BuybackItem", function(index)
   local itemID = C_MerchantFrame.GetBuybackItemID(index)
   local _, _, price, quantity = GetBuybackItemInfo(index)
+  -- Without the gold for it the client refuses.
+  if price and GetMoney() < price then return end
   if itemID and quantity then ns.Events.fire("VENDOR_RETURNED", itemID, quantity, price) end
 end)
 

@@ -6,7 +6,7 @@ ns.DungeonView = View
 
 local WIDTH, PAD, TOP = 818, 18, 66
 local DUNGEONS, ROW_HEIGHT = 5, 66
-local LINE, RUNS, RUN_HEIGHT = 27, 3, 42
+local LINE, RUNS, RUN_HEIGHT = 26, 3, 40
 local LEAST = 580
 local STATE = { done = "Finished", early = "Left early", unfinished = "Unfinished" }
 local ROWS = { { "Coins", "text" }, { "Materials and other", "text" }, { "Greens", 2 }, { "Blues", 3 }, { "Epics", 4 },
@@ -173,6 +173,9 @@ local function notes(item)
   end
   if item.listed > 0 then
     parts[#parts + 1] = "Vendor value the game lists, not confirmed: " .. gold(item.listed) .. "."
+  end
+  if item.missing then
+    parts[#parts + 1] = count(item.missing, "unfinished run is", "unfinished runs are") .. " not included."
   end
   return table.concat(parts, "\n")
 end

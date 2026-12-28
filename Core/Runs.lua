@@ -1,7 +1,8 @@
 local _, ns = ...
 
 -- Dungeon runs and what they brought. A run is saved as what was looted, so older runs are valued by today's rules.
--- state is nil while it goes on, then "done", "early" or "unfinished"; leftAt is when the player last left.
+-- state is nil while it goes on, then "done", "early" or "unfinished"; leftAt is when the player last left,
+-- and backAt when a ghost came back to a finished one.
 local Runs = {}
 ns.Runs = Runs
 
@@ -21,7 +22,7 @@ function Runs.sync(run, now)
   local back = run.last - now
   run.last = now
   if back <= 0 then return end
-  for _, field in ipairs({ "start", "leftAt", "doneAt" }) do run[field] = run[field] and run[field] - back end
+  for _, field in ipairs({ "start", "leftAt", "doneAt", "backAt" }) do run[field] = run[field] and run[field] - back end
   if run.kill then run.kill.t = run.kill.t - back end
 end
 
@@ -57,6 +58,8 @@ function Runs.early(run, now)
 end
 
 function Runs.kill(run, encounterID, name, bosses, now)
+  -- More bosses after one that completed the run by itself: that one was not the last.
+  if run.state == "done" and run.how == "boss" and run.boss.id ~= encounterID then Runs.change(run, bosses) end
   run.kill = { id = encounterID, name = name, t = now }
   if not run.state and knows(bosses, run, encounterID) then Runs.complete(run, "boss", bosses, now) end
 end
@@ -74,7 +77,7 @@ function Runs.change(run, bosses)
     run.forgot = true
   end
   if run.open then
-    run.state, run.doneAt, run.boss, run.forgot, run.taught = nil, nil, nil, nil, nil
+    for _, field in ipairs({ "state", "doneAt", "backAt", "how", "boss", "forgot", "taught" }) do run[field] = nil end
   else
     run.state = "unfinished"
   end
@@ -82,9 +85,14 @@ end
 
 -- Ends a run for good. False when it was too short and empty to keep.
 function Runs.close(run, now)
-  run.open, run.reset = nil, nil
+  run.open, run.reset, run.ghost = nil, nil, nil
   run.leftAt = run.leftAt or now
-  if run.state then return true end
+  if run.state then
+    -- Time spent idle in a finished dungeon is not part of its run.
+    local since = run.backAt or run.doneAt
+    if run.leftAt - since >= GAP_SECONDS then run.leftAt = since end
+    return true
+  end
   run.state = "unfinished"
   return run.coin > 0 or next(run.items) ~= nil or run.leftAt - run.start >= EMPTY_SECONDS
 end
@@ -106,24 +114,28 @@ local function isBoE(P, itemID)
   return item ~= nil and item.bind == ON_EQUIP and not P:commodity(itemID)
 end
 
--- Fixes what a sale really paid on the runs that dropped the item, the oldest first; units no run dropped are left
--- out. newKey() names a run, so that a credit still finds it after a reload. Answers the credits.
-function Runs.sale(lists, itemID, count, proceeds, newKey)
+-- Fixes what a sale really paid on the runs that dropped the item, the oldest of the last 30 days first and then
+-- older ones. newKey() names a run, so that a credit still finds it after a reload. Answers the credits and how many
+-- units no run dropped.
+function Runs.sale(lists, itemID, count, proceeds, now, newKey)
   local credits, left = {}, count
-  for _, list in ipairs(lists) do
-    for _, run in ipairs(list) do
-      local entry = run.items[itemID]
-      local used = entry and math.min(left, entry.n - (entry.sold or 0)) or 0
-      if used > 0 then
-        run.key = run.key or newKey()
-        credits[#credits + 1] = { key = run.key, n = used }
-        entry.sold, entry.got = (entry.sold or 0) + used, (entry.got or 0) + proceeds * used / count
-        left = left - used
+  local function give(run)
+    local entry = run.items[itemID]
+    local used = entry and math.min(left, entry.n - (entry.sold or 0)) or 0
+    if used <= 0 then return end
+    run.key = run.key or newKey()
+    credits[#credits + 1] = { key = run.key, n = used }
+    entry.sold, entry.got = (entry.sold or 0) + used, (entry.got or 0) + proceeds * used / count
+    left = left - used
+  end
+  for _, recent in ipairs({ true, false }) do
+    for _, list in ipairs(lists) do
+      for _, run in ipairs(list) do
+        if (now - run.start <= DAYS) == recent then give(run) end
       end
-      if left == 0 then return credits end
     end
   end
-  return credits
+  return credits, left
 end
 
 -- Takes back `count` units of a sale, each at `unit` copper, the last credited first.
@@ -248,10 +260,12 @@ function Runs.dungeons(args)
       before = run
       if run.state and args.now - run.start <= DAYS then
         local suffix, title = wing(args.bosses, run)
-        local key = (run.id or run.name or "?") .. suffix
+        local whole = run.id or run.name or "?"
+        local key = whole .. suffix
         local group = groups[key]
         if not group then
           group = newGroup(key, (run.name or "Dungeon") .. title)
+          group.whole = suffix ~= "" and tostring(whole) or nil
           groups[key], list[#list + 1] = group, group
         end
         local worth = Runs.worth(args.P, run, args.look)
@@ -266,6 +280,9 @@ function Runs.dungeons(args)
   end
   for _, group in ipairs(list) do
     average(group)
+    -- Runs that never reached a last boss may be of any wing.
+    local rest = group.whole and groups[group.whole]
+    group.missing = rest and rest.other > 0 and rest.other or nil
     table.sort(group.runs, function(a, b) return a.run.start > b.run.start end)
   end
   table.sort(list, function(a, b)

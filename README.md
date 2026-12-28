@@ -61,6 +61,7 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
   are shared by the runs since the last one, so they are approximate.
 - Gear from dungeons has no price until it sells, to a vendor or at auction. What was really paid then stays with the
   oldest run that dropped it. If you also farm or craft the same item, Coinwise cannot tell those units apart. What the game says a vendor pays is shown apart and not counted.
+- What you get from disenchanting in a dungeon is not counted; the item you disenchanted stays without a price.
 - When a group leader resets the dungeon, your client may not say so. Within 10 minutes the old run then goes on unless
   you pressed **Complete** or **Left early**.
 

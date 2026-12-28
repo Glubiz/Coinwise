@@ -29,9 +29,9 @@ local function changed()
   ns.Events.fire("SESSION_UPDATED", Tracker.session)
 end
 
--- The session loot counts for: none while a dungeon run is counting it.
+-- The session loot counts for: none inside a dungeon.
 local function farming()
-  return not ns.DungeonRuns.counting() and Tracker.session or nil
+  return not ns.DungeonRuns.inside() and Tracker.session or nil
 end
 
 -- True while money and goods come from a merchant, the mail, a trade or the auction house.
@@ -50,6 +50,10 @@ function Tracker.start(farm)
   end
   Tracker.farm = farm
   Tracker.session = ns.Session.new(farm.key, time())
+  if ns.DungeonRuns.inside() then
+    Tracker.session:pause(time())
+    Tracker.session.forDungeon = true
+  end
   money = GetMoney()
   changed()
   return true
@@ -62,20 +66,23 @@ function Tracker.stop()
   changed()
 end
 
--- Pauses a running session and resumes a paused one.
+-- Pauses a running session and resumes a paused one; inside a dungeon that decides whether it goes on outside.
 function Tracker.pause()
   local session = Tracker.session
   if not session then return end
+  if ns.DungeonRuns.inside() then
+    session.forDungeon = not session.forDungeon or nil
+    return changed()
+  end
   if session.pausedAt then session:resume(time()) else session:pause(time()) end
-  session.forDungeon = nil
   changed()
 end
 
--- A dungeon run pauses farming, which goes on after it.
+-- A dungeon pauses farming, which goes on outside.
 local inDungeon = false
 ns.Events.listen("DUNGEON_UPDATED", function()
   local before, session = inDungeon, Tracker.session
-  inDungeon = ns.DungeonRuns.counting() ~= nil
+  inDungeon = ns.DungeonRuns.inside()
   if not session or before == inDungeon then return end
   if inDungeon and not session.pausedAt then
     session:pause(time())

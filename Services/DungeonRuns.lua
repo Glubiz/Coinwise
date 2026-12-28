@@ -10,6 +10,7 @@ local SOON = 2
 -- The bags fill in only a moment after a login or reload.
 local LOADING_SECONDS = 5
 local EQUIPPED = 19
+local DISENCHANT, TRADE_GOODS = 13262, 7
 -- The vendor sales the client lets you undo.
 local BUYBACK = 12
 -- Several items at once come first, as the single form also fits them.
@@ -20,6 +21,8 @@ local inside, money = false, nil
 -- What the bags held last, what they gained last, and loot heard of in chat that the bags did not show yet.
 local held, recent, heard = nil, nil, {}
 local ignoreUntil = 0
+-- Until when materials come from the player's own disenchanting; its loot window can stay open for long.
+local dustUntil = 0
 local repairCost, fellAt, spent, spentAt = nil, nil, 0, 0
 local removed, freezeAll
 
@@ -53,10 +56,11 @@ function Tracker.current()
   local run = all.runs[#all.runs]
   if not run or not run.open then return nil end
   Runs.sync(run, time())
-  local over = run.state and not run.leftAt and time() - run.doneAt >= ns.Dungeon.GRACE
+  -- One completed by a learned boss goes on until the player leaves, as that boss may turn out not to be the last.
+  local over = run.state and run.how ~= "boss" and not run.leftAt
+    and time() - (run.backAt or run.doneAt) >= ns.Dungeon.GRACE
   if not over and not ns.Dungeon.expired(run) then return run end
-  -- Time spent idle in a finished dungeon is not part of its run.
-  if over then all.stay, run.leftAt = run.id or true, run.doneAt end
+  if over then all.stay = run.id or true end
   finish(run)
 end
 
@@ -112,8 +116,9 @@ local function follow()
   if not here then
     inside, all.stay = false, nil
     if not run then return changed() end
-    run.leftAt = run.leftAt or time()
-    if run.state then
+    if not run.leftAt then run.leftAt, run.ghost = time(), UnitIsDeadOrGhost("player") or nil end
+    -- A ghost comes back for the loot of the last boss.
+    if run.state and not run.ghost then
       finish(run)
     else
       C_Timer.After(run.leftAt + ns.Dungeon.GRACE - time(), check)
@@ -125,6 +130,11 @@ local function follow()
     run = nil
   end
   if run then
+    if run.ghost and run.state then
+      run.backAt = time()
+      C_Timer.After(ns.Dungeon.GRACE, check)
+    end
+    run.ghost = nil
     run.leftAt, run.reset, run.id, run.name = nil, nil, run.id or mapID, run.name or name
   elseif not all.stay or (mapID and all.stay ~= mapID) then
     begin(mapID, name)
@@ -145,7 +155,7 @@ end
 local function stopped(run)
   if inside then
     C_Timer.After(ns.Dungeon.GRACE, check)
-  else
+  elseif not (run.ghost and run.state == "done") then
     finish(run)
   end
   changed()
@@ -169,6 +179,14 @@ function Tracker.early()
   stopped(run)
 end
 
+-- Ends a run the player has left and is not coming back to.
+function Tracker.leave()
+  local run = Tracker.current()
+  if not run or inside then return end
+  finish(run)
+  changed()
+end
+
 -- Goes on with a run that was stopped by mistake.
 function Tracker.goOn()
   local run = Tracker.current()
@@ -186,16 +204,23 @@ function Tracker.change(run)
   changed()
 end
 
+local function newKey()
+  local all = store()
+  all.keys = (all.keys or 0) + 1
+  return UnitName("player") .. ":" .. all.keys
+end
+
 -- list is the character's runs the run is in.
 function Tracker.remove(run, list)
   for i, other in ipairs(list) do
     if other == run then
       if run.open then
+        Runs.sync(run, time())
         Runs.close(run, time())
         store().stay = inside and (run.id or true) or nil
       end
       table.remove(list, i)
-      removed = { run = run, list = list, index = i }
+      removed = { run = run, list = list, index = i, missed = {} }
       return changed()
     end
   end
@@ -208,6 +233,11 @@ end
 function Tracker.undo()
   if not removed then return end
   table.insert(removed.list, math.min(removed.index, #removed.list + 1), removed.run)
+  -- What was sold meanwhile and no other run dropped.
+  for _, sale in ipairs(removed.missed) do
+    local credits = Runs.sale({ { removed.run } }, sale.id, sale.n, sale.n * sale.unit, time(), newKey)
+    for _, credit in ipairs(credits) do sale.credits[#sale.credits + 1] = credit end
+  end
   removed = nil
   changed()
 end
@@ -273,6 +303,10 @@ local function received(run, itemID, qty, link, name)
   end
 end
 
+local function dust(itemID)
+  return GetTime() <= dustUntil and select(6, C_Item.GetItemInfoInstant(itemID)) == TRADE_GOODS
+end
+
 -- From the first chat line the client hides, the bags count for the rest of the run instead.
 local function useBags(run)
   if run.bags then return end
@@ -291,6 +325,7 @@ ns.Events.on("CHAT_MSG_LOOT", function(text)
   for _, format in ipairs(LOOTED) do
     local found = ns.Dungeon.match(text, format)
     local itemID = found and tonumber(text:match("|Hitem:(%d+)"))
+    if itemID and dust(itemID) then return end
     if itemID then
       local qty = tonumber(found) or 1
       received(run, itemID, qty, text:match("|H(item:[^|]+)|h"), text:match("|h%[(.-)%]|h"))
@@ -311,7 +346,7 @@ ns.Events.on("BAG_UPDATE_DELAYED", function()
   if before and next(before) and not ignored then
     for itemID, n in pairs(now) do
       local gain = n - (before[itemID] or 0) - (heard[itemID] or 0)
-      if gain > 0 then gains[itemID] = gain end
+      if gain > 0 and not dust(itemID) then gains[itemID] = gain end
     end
   end
   heard = {}
@@ -328,10 +363,24 @@ local function ignoreGoods()
   ignoreUntil = math.max(ignoreUntil, GetTime() + SOON)
 end
 
-ns.Events.on("QUEST_TURNED_IN", ignoreGoods)
+-- The reward reaches the purse before or after this, and counts as coins there.
+ns.Events.on("QUEST_TURNED_IN", function(_, _, reward)
+  ignoreGoods()
+  local run = Tracker.counting()
+  if not run or secret(reward) or not reward or ns.LootTracker.atCounter() then return end
+  run.coin = run.coin - reward
+  changed()
+end)
 ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
   if not inside or secret(unit) or unit ~= "player" or secret(spellID) then return end
   if ns.App.char().recipes[spellID] then ignoreGoods() end
+  if spellID == DISENCHANT then dustUntil = GetTime() + SOON end
+end)
+ns.Events.on("LOOT_READY", function()
+  if GetTime() <= dustUntil then dustUntil = math.huge end
+end)
+ns.Events.on("LOOT_CLOSED", function()
+  if dustUntil == math.huge then dustUntil = GetTime() + SOON end
 end)
 
 -- A repair lowers the price of a full one and costs gold, in either order. A fall without a payment is no repair.
@@ -391,7 +440,8 @@ pcall(ns.Events.on, "ENCOUNTER_END", function(encounterID, name, _, _, success)
   local run = Tracker.counting()
   if not run or secret(success) or secret(encounterID) or success ~= 1 then return end
   Runs.kill(run, encounterID, not secret(name) and name or nil, ns.App.db.dungeonBosses, time())
-  if run.state == "done" then stopped(run) end
+  if run.state == "done" then return stopped(run) end
+  changed()
 end)
 pcall(ns.Events.on, "LFG_COMPLETION_REWARD", function()
   if inside then complete("game") end
@@ -429,12 +479,13 @@ end
 
 -- qty units went for `proceeds`, and `bought` of them were bought, so no run dropped those.
 local function credit(itemID, qty, bought, proceeds)
-  local all, rest = store(), qty - bought
+  local rest = qty - bought
   if rest <= 0 then return {} end
-  return Runs.sale(allRuns(), itemID, rest, proceeds * rest / qty, function()
-    all.keys = (all.keys or 0) + 1
-    return UnitName("player") .. ":" .. all.keys
-  end)
+  local credits, left = Runs.sale(allRuns(), itemID, rest, proceeds * rest / qty, time(), newKey)
+  if removed and left > 0 then
+    table.insert(removed.missed, { id = itemID, n = left, unit = proceeds / qty, credits = credits })
+  end
+  return credits
 end
 
 function Tracker.auctioned(itemID, qty, bought, proceeds)
@@ -461,8 +512,13 @@ function Tracker.boughtBack(itemID, qty, price)
       -- Units no run dropped are taken to come back first.
       local credited = 0
       for _, part in ipairs(sale.credits) do credited = credited + part.n end
-      Runs.unsell(allRuns(), itemID, sale.credits, math.max(0, credited - (sale.n - qty)), sale.unit)
+      local lists = allRuns()
+      lists[#lists + 1] = { removed and removed.run }
+      Runs.unsell(lists, itemID, sale.credits, math.max(0, credited - (sale.n - qty)), sale.unit)
       sale.n = sale.n - qty
+      for _, missed in ipairs(removed and removed.missed or {}) do
+        if missed.credits == sale.credits then missed.n = math.min(missed.n, math.max(0, sale.n - credited)) end
+      end
       if sale.n == 0 then table.remove(sales, i) end
       return changed()
     end
