@@ -9,7 +9,7 @@ local ROW_HEIGHT, LIST_TOP = 84, 74
 local list, request, wanted
 local w = { tiers = {}, skips = {} }
 -- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done"; item is the list entry it
--- was started from and money the gold carried then.
+-- was started from and money the gold it was planned with.
 local buying = {}
 -- A purchase whose outcome is unknown: {itemID=, text=, seen=}. Outlives the window.
 local unknown
@@ -87,7 +87,7 @@ local function clickMain()
     w.message = nil
     if unknown and unknown.itemID ~= itemID then unknown = nil end
     buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting",
-      item = item, money = GetMoney() }
+      item = item, money = w.cash }
     local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit)
     if not ok then buying, w.message = {}, text end
   end
@@ -123,7 +123,7 @@ local function buildBuy(page, width, height, redraw)
   w.skipTitle = Theme.text(page, 17, "accent", left)
   w.skipTitle:SetText("Skip today")
   w.skipTop = LIST_TOP + rows * (ROW_HEIGHT + 6) + 20
-  w.page, w.height = page, height - PAD
+  w.page, w.height, w.detailHeight = page, height - PAD, height
   Theme.place(w.skipTitle, page, PAD, w.skipTop)
   for i = 1, SKIPS do
     w.skips[i] = Theme.text(page, 15, "secondary", left, true)
@@ -140,7 +140,6 @@ local function buildBuy(page, width, height, redraw)
   w.name:SetMaxLines(2)
   w.deal = Theme.text(panel, 16, "profit", detail - 74)
   w.why = Theme.text(panel, 16, "text", detail, true)
-  w.why:SetMaxLines(5)
 
   w.listed = Theme.card(panel, detail, 100)
   w.listed.title = Theme.text(w.listed, 16, "text", 100)
@@ -178,11 +177,11 @@ local function buildBuy(page, width, height, redraw)
     unknown = nil
     request()
   end)
-  Theme.place(w.dismiss, page, x + detail - 90, height - 108)
+  w.dismiss:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 74)
   w.main = Theme.button(panel, detail - 118, 48, "accent", "", clickMain)
-  Theme.place(w.main, panel, 0, height - 66)
+  w.main:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 18)
   w.second = Theme.button(panel, 110, 48, "control", "Next item", clickSecond)
-  Theme.place(w.second, panel, detail - 110, height - 66)
+  w.second:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 18)
   w.none = Theme.text(page, 17, "secondary", detail, true)
   Theme.place(w.none, page, x, 6)
 end
@@ -260,9 +259,17 @@ local function skipIDs(counted)
   return ids
 end
 
-local function drawTiers(P, buy, room)
-  local latest = P.market.latest[buy.itemID]
-  local tiers = latest and latest.tiers or {}
+-- How many price steps the purchase reaches into.
+local function stepsUsed(tiers, buy)
+  local used, left = 0, buy.qty
+  for i, tier in ipairs(tiers) do
+    if left <= 0 or tier[1] > buy.maxUnit then break end
+    used, left = i, left - tier[2]
+  end
+  return used
+end
+
+local function drawTiers(tiers, buy, room)
   local top, left, shown = 1, buy.qty, 0
   for i = 1, math.min(room, #tiers) do top = math.max(top, tiers[i][2]) end
   for i, frame in ipairs(w.tiers) do
@@ -335,8 +342,14 @@ local function drawDetail(P, item)
   end
   flow.say(w.why, Theme.coins(aim .. play.reason), 10)
 
-  -- Everything below the price list is measured first; the list gets the rows that still fit.
-  w.limit:SetText("Pays at most " .. Theme.money(buy.maxUnit) .. " each on average. A higher quote is refused.")
+  -- Everything below the price list is measured first; the list gets the rows that still fit. When the steps the
+  -- purchase uses do not, the window grows.
+  local latest = P.market.latest[buy.itemID]
+  local tiers = latest and latest.tiers or {}
+  local used = stepsUsed(tiers, buy)
+  local limit = "Pays at most " .. Theme.money(buy.maxUnit) .. " each on average. A higher quote is refused."
+  if used > TIERS then limit = "And " .. (used - TIERS) .. " more price steps. " .. limit end
+  w.limit:SetText(limit)
   w.figures:SetPlay(play)
   local note = Theme.figuresNote(play)
   if play.limitWhy == ns.Deals.NO_GOLD then note = (note == "" and "" or note .. " ") .. play.limitWhy end
@@ -344,9 +357,14 @@ local function drawDetail(P, item)
   w.sure:SetText(Theme.coins(play.sure))
   local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +
     (note == "" and 0 or w.note:GetStringHeight() + 6) + w.sure:GetStringHeight()
-  local statusTop = w.detail:GetHeight() - 74 - math.max(18, w.status:GetStringHeight())
+  local statusTop = w.detailHeight - 74 - math.max(18, w.status:GetStringHeight())
   local room = math.floor((statusTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
-  drawTiers(P, buy, math.max(LEAST_TIERS, room))
+  local least = math.min(TIERS, math.max(LEAST_TIERS, used))
+  local extra = math.max(0, math.min(least, #tiers) - room) * TIER_HEIGHT
+  ns.AuctionView.stretch(extra)
+  w.detail:SetHeight(w.detailHeight + extra)
+  statusTop = statusTop + extra
+  drawTiers(tiers, buy, math.max(least, room))
   local usual = P:usual(buy.itemID)
   w.usual:SetText(usual and ("Usually " .. Theme.shortMoney(usual.mid) .. ", " .. usual.n .. " days") or
     "No history yet")
@@ -390,7 +408,8 @@ local function drawBuy()
   end
   local current = list.set(items)
   if current and buying.stage and buying.key ~= current.key then reset() end
-  w.current = current
+  w.current, w.cash = current, P:cash()
+  w.detail:SetHeight(w.detailHeight)
   w.have:SetText("You have " .. Theme.shortMoney(GetMoney()))
   w.spend:SetText(current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
     ", if it all sells.") or "")

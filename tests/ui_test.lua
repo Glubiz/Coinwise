@@ -496,6 +496,18 @@ test("a quote above the carried gold cannot be confirmed", function()
   has(auction(), "Your gold does not cover the total.")
 end)
 
+test("gold that rises just before the buy click does not cancel the purchase", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  m.money = 1500
+  click(auction(), "Buy 10 for")
+  m.wait()
+  eq(m.count("CancelCommoditiesPurchase"), 0)
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  assert(button(auction(), "Confirm 10s$"), "quote shown")
+end)
+
 -- Two crafts that both want ten of item 1, of which `held` are owned.
 local function sharedStock(ns, m, held)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
@@ -519,6 +531,88 @@ test("page totals count own materials for one play only", function()
   eq(#ns.App.plays().ranked, 2)
   local first = ns.App.plays().ranked[1]
   has(auction(), "Spend about 50s to make about " .. ns.Format.money(first.gain) .. ",")
+end)
+
+test("options and cooldowns name the gold you pay, not the value of what you have", function()
+  local ns, m = boot()
+  sharedStock(ns, m, 10)
+  local recipes = ns.App.char().recipes
+  recipes[4].cooldown = true
+  for id = 6, 7 do
+    recipes[id] = { id = id, name = "R", profession = "Alchemy", itemID = 4, min = 1, max = 1, reagents = { { 1, 10 } } }
+  end
+  -- Dear stock, so that counting it as spent would show.
+  ns.App.db.items[1].vendor = 900
+  open(ns, m)
+  has(panel(), ", spend 50s")
+  has(panel(), ", uses only what you have")
+  has(panel(), "of materials you have. You pay nothing.")
+  for _, s in ipairs(strings(panel())) do
+    assert(not plain(s.text):find("spend 1g") and not plain(s.text):find("spend 90s"), plain(s.text))
+  end
+  layout(panel(), "outlay")
+end)
+
+test("the figures say what an auction sale loses, and claim no cut for a vendor sale", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  local cut, vendor = "After the 5% cut and an allowance for not selling.", 0
+  for _, row in ipairs(rows(auction())) do
+    row.scripts.OnClick(row)
+    m.wait()
+    if row.item.play.kind == "vendorflip" then
+      vendor = vendor + 1
+      eq(allText(auction()):find("5% cut", 1, true), nil)
+    else
+      has(auction(), cut)
+    end
+  end
+  assert(vendor > 0, "a vendor sale was shown")
+  has(panel(), cut)
+
+  ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  eq(allText(panel()):find("5% cut", 1, true), nil)
+end)
+
+test("shopping instructions and used price steps are never cut off", function()
+  local ns, m = boot()
+  fill(ns, m)
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  for _, id in ipairs({ 3857, 2320, 2321 }) do db.items[id] = { name = LONG .. " " .. id, vendor = 1, stack = 20 } end
+  local tiers = {}
+  for i = 1, 9 do tiers[i] = { 1000000 + i, 1 } end
+  market.latest[2] = { t = m.now, qty = 9, tiers = tiers }
+  m.bags[2] = 1
+  ns.App.char().recipes = { [100] = { id = 100, name = "P", profession = "Alchemy", itemID = 1, min = 1, max = 1,
+    reagents = { { 2, 9 }, { 3857, 4 }, { 2320, 3 }, { 2321, 2 } } } }
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  for _, row in ipairs(rows(auction())) do
+    if row.item.play.kind == "craft" then row.scripts.OnClick(row) end
+  end
+  m.wait()
+  local found = false
+  for _, s in ipairs(strings(auction())) do
+    if s.text:find("from a vendor", 1, true) then
+      found = true
+      assert(whole(s), "cut: " .. s.text)
+    end
+  end
+  eq(found, true)
+  layout(auction(), "long shopping")
+  local steps = select(2, allText(auction()):gsub("buy 1\n", ""))
+  local more = tonumber(allText(auction()):match("And (%d+) more price steps")) or 0
+  eq(steps + more, 8, "steps accounted for")
+  local height, scale = auction().h, auction().scale
+  assert(height > 740, "the window grew")
+  near(scale, (UIParent.h - 20) / height)
+  click(auction(), "Price timing")
+  m.wait()
+  eq(auction().h, 740, "other tabs keep their size")
+  layout(auction(), "after")
 end)
 
 test("gold as the limit is named beside the gold carried", function()

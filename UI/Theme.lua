@@ -73,6 +73,8 @@ function Theme.text(parent, size, color, width, wrap, justify)
   text:SetWordWrap(wrap == true)
   text:SetJustifyH(justify or "LEFT")
   text:SetJustifyV("TOP")
+  -- Text without an anchor may have no height to measure yet.
+  Theme.place(text, parent, 0, 0)
   return text
 end
 
@@ -111,6 +113,7 @@ function Theme.button(parent, width, height, style, label, onClick)
   button.under:SetSize(width, 3)
   button.under:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
   button.label = Theme.text(button, 16, "text", width - 8, false, "CENTER")
+  button.label:ClearAllPoints()
   button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
   button.style = style
   button.SetStyle, button.SetActive, button.SetLabel = setStyle, setActive, setLabel
@@ -206,6 +209,7 @@ function Theme.icon(parent, size)
   icon.art:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   icon.count = Theme.text(icon, 15, "text", size - 6, false, "RIGHT")
   icon.count:SetFont((GameFontNormal:GetFont()), 15, "OUTLINE")
+  icon.count:ClearAllPoints()
   icon.count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -3, 3)
   icon.SetItem, icon.SetCoin = setItem, setCoin
   return icon
@@ -220,15 +224,35 @@ function Theme.figures(play)
   return spend, spend + profit, profit
 end
 
--- The materials that are not simply bought at the auction house, in one line; "" when there are none.
-function Theme.figuresNote(play)
+-- What an auction sale loses on the way; nil for a sale to a vendor.
+local function saleNote(play)
+  if play.confidence == "vendor" or play.confidence == "listing" then return nil end
+  local gross, cut = play.sum[1].copper, play.sum[2].copper
+  local back = play.cash + (play.ownedCost or 0) + play.gain
+  if back == gross + cut then return "After the 5% cut." end
+  return "After the 5% cut and an allowance for not selling."
+end
+
+-- The gold a play takes out of the bags, for places without the three figures.
+function Theme.outlay(play)
+  return play.cash > 0 and ("spend " .. Theme.money(play.cash)) or "uses only what you have"
+end
+
+local function materialsNote(play)
   local owned, vendor = play.ownedCost or 0, play.vendorCost or 0
   if owned > 0 then
-    local text = "Counts " .. Theme.money(owned) .. " of materials you have. You pay " .. Theme.money(play.cash)
+    local text = "Counts " .. Theme.money(owned) .. " of materials you have. You pay " ..
+      (play.cash > 0 and Theme.money(play.cash) or "nothing")
     if vendor > 0 then text = text .. ", " .. Theme.money(vendor) .. " of it to a vendor" end
     return text .. "."
   end
-  return vendor > 0 and (Theme.money(vendor) .. " of this goes to a vendor.") or ""
+  return vendor > 0 and (Theme.money(vendor) .. " of the spending goes to a vendor.") or nil
+end
+
+-- What the three figures include; "" when they need no explaining.
+function Theme.figuresNote(play)
+  local sale, materials = saleNote(play), materialsNote(play)
+  return (sale or "") .. (sale and materials and " " or "") .. (materials or "")
 end
 
 local FIGURE_SIZES = { 20, 18, 16, 14 }

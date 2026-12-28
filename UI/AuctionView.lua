@@ -34,11 +34,17 @@ local function size()
   return math.max(math.min(1100, UIParent:GetWidth() - 20, space), 760)
 end
 
+-- Makes the window taller for one drawing of a tab. A smaller screen gets the same layout, scaled down.
+function View.stretch(extra)
+  local width, height = window:GetWidth(), HEIGHT + extra
+  window:SetHeight(height)
+  window:SetScale(math.min(1, (UIParent:GetWidth() - 20) / width, (UIParent:GetHeight() - 20) / height))
+end
+
 local function build()
   local width, height = size(), HEIGHT
   window = Theme.window("CoinwiseAuction", width, height)
-  -- Smaller screens get the same layout, scaled down.
-  window:SetScale(math.min(1, (UIParent:GetWidth() - 20) / width, (UIParent:GetHeight() - 20) / height))
+  View.stretch(0)
 
   w.title = Theme.text(window, 22, "accent", 110)
   w.title:SetText("Coinwise")
@@ -78,6 +84,7 @@ function View.draw()
   w.scan:update()
   w.tabs.select(w.tab)
   for i, page in ipairs(w.pages) do page:SetShown(i == w.tab) end
+  View.stretch(0)
   View.tabs[w.tab].draw()
 end
 

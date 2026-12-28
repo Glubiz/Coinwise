@@ -44,6 +44,7 @@ end
 -- a wide detail runs on below it.
 local function row(size, right, wideDetail)
   local frame = CreateFrame("Frame", nil, window)
+  Theme.place(frame, window, 0, 0)
   frame.line = frame:CreateTexture(nil, "BACKGROUND")
   frame.line:SetColorTexture(Theme.rgb("line"))
   frame.line:SetSize(CONTENT, 1)
@@ -112,6 +113,7 @@ local function build()
 
   for i = 1, COOLDOWNS do w.cooldowns[i] = stepRow() end
   w.head = CreateFrame("Frame", nil, window)
+  Theme.place(w.head, window, 0, 0)
   w.head.icon = Theme.icon(w.head, 60)
   Theme.place(w.head.icon, w.head, 0, 0)
   w.head.title = Theme.text(w.head, 21, "text", CONTENT - 74, true)
@@ -224,8 +226,8 @@ local function headline(P, play)
   local head = w.head
   head.icon:SetItem(play.itemID, play.qty)
   head.title:SetText(title(P, play))
-  head.detail:SetText("About " .. ns.Format.duration(play.seconds) .. ". " ..
-    (toVendor(play) and "No auction cut." or "The 5% cut is counted."))
+  head.detail:SetText("About " .. ns.Format.duration(play.seconds) ..
+    (toVendor(play) and ". No auction cut." or ""))
   local tall, small = head.title:GetStringHeight(), head.detail:GetStringHeight()
   local top = math.max(0, math.floor((60 - tall - small - 4) / 2))
   Theme.place(head.title, head, 74, top)
@@ -241,7 +243,7 @@ local function town(P, result)
     if not frame then break end
     frame.icon:SetItem(play.itemID)
     frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
-    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", spend " .. Theme.money((Theme.figures(play))))
+    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play))
     action(frame.act, "Craft", function() craft(play.recipeID, 1) end)
     putRow(frame)
   end
@@ -259,11 +261,11 @@ local function town(P, result)
   headline(P, top)
   w.figures:SetPlay(top)
   flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
-  local note = Theme.figuresNote(top)
-  flow.say(w.note, note, 8)
+  flow.say(w.note, Theme.figuresNote(top), 8)
   steps(P, top)
   -- The steps already say what a plain craft sells for.
-  local why = (note ~= "" or not top.recipeID) and top.reason or nil
+  local special = (top.ownedCost or 0) + (top.vendorCost or 0) > 0
+  local why = (special or not top.recipeID) and top.reason or nil
   flow.y = flow.y + 6
   if top.limitWhy then why = (why and why .. " " or "") .. top.limitWhy end
   flow.say(w.why, why and Theme.coins(why), 4)
@@ -277,7 +279,7 @@ local function town(P, result)
     if not play then break end
     line.icon:SetItem(play.itemID, play.qty)
     line.title:SetText(title(P, play))
-    line.detail:SetText(ns.Format.duration(play.seconds) .. ", spend " .. Theme.money((Theme.figures(play))))
+    line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. Theme.outlay(play))
     Theme.setGain(line.gain, play.gain)
     putRow(line)
   end
