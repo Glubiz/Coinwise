@@ -29,8 +29,9 @@ local function start(farm)
   say(ok and nil or text)
 end
 
-local function craft(recipeID, n)
-  local ok, text = ns.Professions.craft(recipeID, n)
+local function craft(play, n)
+  local ok, text = ns.Professions.craft(play.recipeID, n)
+  if ok then ns.Events.fire("PLAN_STARTED", play, "craft") end
   say(ok and "Crafting started." or text)
 end
 
@@ -210,7 +211,7 @@ local function steps(P, play)
   if play.recipeID then
     n = n + 1
     step(n, play.itemID, "Craft " .. play.qty, "In your profession window", "Craft",
-      function() craft(play.recipeID, play.qty) end)
+      function() craft(play, play.qty) end)
   end
   local sale = Theme.coins(play.sum[1].label:gsub("^Sales at", "List at"))
   if Theme.unconfirmed(P, play) then
@@ -251,7 +252,7 @@ local function town(P, result)
     frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
     frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play) ..
       (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
-    action(frame.act, "Craft", function() craft(play.recipeID, 1) end)
+    action(frame.act, "Craft", function() craft(play, 1) end)
     putRow(frame)
   end
 

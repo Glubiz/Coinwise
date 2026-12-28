@@ -43,6 +43,7 @@ function App.char()
   local char = ns.DB.char(App.db, GetRealmName() .. "-" .. UnitName("player"))
   char.level = UnitLevel("player")
   if not char.holdings or char.paid or char.bought then ns.Holdings.migrate(char, App.marketKey(true)) end
+  char.profit = char.profit or ns.Ledger.new(char.holdings, time())
   return char
 end
 
@@ -84,9 +85,14 @@ local owned = setmetatable({}, { __index = function(_, itemID)
   return counts[itemID]
 end })
 
+-- Sales mail is read into the faction market, so what it teaches is kept there too.
+local function lessons()
+  return ns.DB.market(App.db, App.marketKey(true))
+end
+
 function App.pricing()
   local key, all = App.marketKey(), App.char().holdings
-  return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
+  return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
     money = GetMoney(),
@@ -123,6 +129,19 @@ function App.discoveries()
   local P = App.pricing()
   return ns.Scout.find({ P = P, market = P.market, day = P.day, char = App.char(), merchants = App.db.merchants,
     observed = App.db.observed, farms = farms() })
+end
+
+-- What you hold or have listed in this market, with advice. Bound copies in the bags cannot be sold.
+function App.goods()
+  local bound, char = {}, App.char()
+  for bag = 0, 5 do
+    for slot = 1, C_Container.GetContainerNumSlots(bag) do
+      local info = C_Container.GetContainerItemInfo(bag, slot)
+      if info and info.isBound then bound[info.itemID] = (bound[info.itemID] or 0) + (info.stackCount or 1) end
+    end
+  end
+  return ns.Seller.list(App.pricing(), { holdings = char.holdings, key = App.marketKey(), log = char.profit,
+    now = time(), count = function(itemID) return math.max(0, carried(itemID) - (bound[itemID] or 0)) end })
 end
 
 local function reminderText(P, itemID, reminder)
@@ -206,13 +225,18 @@ local function loaded()
   return false
 end
 
+local function listed(auction, qty)
+  ns.Holdings.post(holdings(auction.key), auction.itemID, auction.before, qty, time())
+  ns.Ledger.post(App.char().profit, auction.itemID, auction.key, qty, auction.price, auction.deposit, time())
+end
+
 local function trim()
   if not loaded() then return false end
   -- Goods that left right after a post click are listed, whether or not the auction house says so.
   for _, post in ipairs(posts) do
     local gone = math.min(post.qty, ns.Holdings.missing(App.char().holdings, post.itemID, carried))
     if gone > 0 and time() - post.t <= ANSWER_SECONDS then
-      ns.Holdings.post(holdings(post.key), post.itemID, post.before, gone, time())
+      listed(post, gone)
     end
   end
   posts = {}
@@ -296,47 +320,71 @@ ns.Events.listen("INBOX_READ", function(attached, whole)
   end
 end)
 
-ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds)
-  ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds, time())
+ns.Events.listen("PLAN_STARTED", function(play, part)
+  local recipe = play.recipeID and App.char().recipes[play.recipeID]
+  ns.Ledger.plan(App.char().profit, play, play.qty * (recipe and recipe.min or 1), part, time())
+end)
+
+ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds, gross)
+  local log, unit = App.char().profit, gross / qty
+  ns.Ledger.compare(lessons(), itemID, unit, ns.Ledger.plannedUnit(log, itemID), time())
+  local paid, cost = ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds, time())
+  ns.Ledger.sale(log, App.day(), itemID, qty, paid, cost, proceeds, unit)
   forget()
 end)
 
 ns.Events.listen("AUCTION_RETURNED", function(itemID, qty, kind)
   ns.Holdings.returned(listedIn(itemID), itemID, qty, kind, carried(itemID), time())
+  ns.Ledger.returned(App.char().profit, App.day(), itemID, qty, time())
+  ns.Ledger.miss(lessons(), itemID, qty, time())
   match()
   counts[itemID] = nil
   forget()
 end)
 
 ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
-  ns.Holdings.vendored(App.char().holdings, itemID, qty, proceeds)
+  local paid, cost, got = ns.Holdings.vendored(App.char().holdings, itemID, qty, proceeds)
+  ns.Ledger.vendored(App.char().profit, App.day(), itemID, qty, paid, cost, got)
   forget()
 end)
 
 ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
-  ns.Holdings.boughtBack(App.char().holdings, itemID, qty)
+  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty)
+  ns.Ledger.boughtBack(App.char().profit, itemID, qty, cost)
   forget()
 end)
 
+-- The deposit of one unit, or nil when the client does not tell.
+local function depositOf(ask, item, duration, qty)
+  local total = ask and ask(item, duration, qty)
+  return total and total / qty or nil
+end
+
 -- The created event names no item, so the post call is remembered for it.
-local function post(location, _, qty)
+local function post(location, qty, price, deposit)
   local itemID, key = C_Item.GetItemID(location), App.marketKey()
   local entry = holdings(key)[itemID]
   local before = entry and entry.listed or 0
   for _, earlier in ipairs(posts) do
     if earlier.itemID == itemID then before = before + earlier.qty end
   end
-  posts[#posts + 1] = { itemID = itemID, qty = qty, key = key, before = before, t = time() }
+  posts[#posts + 1] = { itemID = itemID, qty = qty, key = key, before = before, price = price,
+    deposit = deposit, t = time() }
 end
 
-hooksecurefunc(C_AuctionHouse, "PostItem", post)
-hooksecurefunc(C_AuctionHouse, "PostCommodity", post)
+hooksecurefunc(C_AuctionHouse, "PostItem", function(location, duration, qty, bid, buyout)
+  post(location, qty, buyout or bid, depositOf(C_AuctionHouse.CalculateItemDeposit, location, duration, qty))
+end)
+hooksecurefunc(C_AuctionHouse, "PostCommodity", function(location, duration, qty, unitPrice)
+  post(location, qty, unitPrice,
+    depositOf(C_AuctionHouse.CalculateCommodityDeposit, C_Item.GetItemID(location), duration, qty))
+end)
 
 ns.Events.on("AUCTION_HOUSE_AUCTION_CREATED", function()
   local confirmed = table.remove(posts, 1)
   if not confirmed then return end
   ns.Items.get(confirmed.itemID)
-  ns.Holdings.post(holdings(confirmed.key), confirmed.itemID, confirmed.before, confirmed.qty, time())
+  listed(confirmed, confirmed.qty)
   match()
   changed()
 end)

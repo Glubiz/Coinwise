@@ -1,0 +1,217 @@
+local _, ns = ...
+
+-- What to do with goods you hold or have listed.
+local Seller = {}
+ns.Seller = Seller
+
+local money = ns.Format.money
+local DAY_NAMES = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
+local ORDER = { list = 1, lower = 2, vendor = 3, wait = 4, none = 5 }
+-- Days of prices before a price is called usual, and percent of it under which waiting is better.
+local USUAL_DAYS, LOW_PERCENT = 5, 90
+-- However badly an item sells, no more than three lost deposits are counted for one sale.
+local LEAST_CHANCE = 0.25
+
+-- The lowest price for one unit that still leaves a profit on `cost`, after the cut and the deposits expected to be
+-- lost before it sells.
+function Seller.breakEven(P, itemID, qty, cost)
+  local chance = math.max(LEAST_CHANCE, P:saleChance(itemID))
+  local deposits = P:deposit(itemID, qty) / qty * (1 - chance) / chance
+  local unit = math.floor((cost + deposits) / (1 - P.cut) + 1e-6) + 1
+  -- From 1g on prices are shown in whole silver, so what is shown has to be enough.
+  return unit >= 10000 and math.ceil(unit / 100) * 100 or unit
+end
+
+-- Units with a recorded cost over all markets, what one cost, and how many wait in the mail.
+local function recorded(holdings, itemID)
+  local qty, cost, mail = 0, 0, 0
+  for _, records in pairs(holdings) do
+    local entry = records[itemID]
+    if entry then
+      qty, cost, mail = qty + entry.qty, cost + entry.qty * entry.unit, mail + (entry.mail or 0)
+    end
+  end
+  return qty, qty > 0 and cost / qty or nil, mail
+end
+
+local function weeklyPeak(P, itemID, low)
+  local series = ns.History.series(P.market.history, itemID, P.day, ns.History.DAYS)
+  local pattern = ns.Patterns.analyse(series, P.day, true)
+  if pattern.kind ~= "weekly" or pattern.verdict == "Sell yours" then return nil end
+  if pattern.sellAt * LOW_PERCENT <= low * 100 then return nil end
+  return pattern
+end
+
+local function verdict(item, kind, headline, reason, how)
+  item.verdict, item.headline, item.reason, item.how = kind, headline, reason, how
+  return item
+end
+
+-- Fills in what `qty` units bring at `unit` each after `cut`, less a deposit already lost.
+local function figures(item, qty, unit, cut, lost)
+  item.count, item.back = qty, math.floor(unit * qty * (1 - cut) - (lost or 0))
+  if item.unit and item.paid >= item.qty then
+    item.spent = math.floor(item.unit * qty + 0.5)
+    item.gain = item.back - item.spent
+  end
+end
+
+local function vendorWins(P, item, low)
+  if item.free <= 0 or not P:vendorProven(item.itemID) then return false end
+  -- Against the better of today's and the usual price: a poor day is a reason to wait, not to give up.
+  local unit = math.max(low, item.usual and item.usual.mid or 0)
+  return P:vendorFloor(item.itemID) * item.free > P:net(item.itemID, unit, item.free)
+end
+
+-- `low` is what others ask, as far as the shown price is exact.
+local function advise(P, item, args)
+  local itemID, low, usual = item.itemID, item.low, item.usual
+  if low and low >= 10000 then low = low - low % 100 end
+  if not P:commodity(itemID) then
+    return verdict(item, "none", "No advice yet", "Versions of this item share an ID, so there is no single price for it.")
+  end
+  if not low then
+    return verdict(item, "none", "No advice yet", "Nobody else listed it at the last scan, so today's price is missing." ..
+      (usual and " It usually goes for " .. money(usual.mid) .. "." or ""))
+  end
+  if vendorWins(P, item, low) then
+    local price = P:vendorFloor(itemID)
+    figures(item, item.free, price, 0)
+    return verdict(item, "vendor", "Sell " .. item.free .. " to a vendor", "A vendor has paid you " .. money(price) ..
+      " each before. An auction is expected to bring less." ..
+      (item.gain and item.gain < 0 and " It is less than you paid." or ""),
+      (item.inBags < item.free and "Collect your mail, then sell" or "Sell") .. " them to any vendor.")
+  end
+  if not P:proven(itemID) then
+    return verdict(item, "none", "No advice yet", "Too few are listed to trust the price.")
+  end
+
+  figures(item, item.qty, low, P.cut)
+  local stay = item.listed > 0 and " Leave yours listed." or ""
+  if item.breakEven and low < item.breakEven then
+    return verdict(item, "wait", "Wait for " .. money(item.breakEven) .. " or more", "Others ask " .. money(low) ..
+      ". You need more than that to make a profit." .. stay)
+  end
+  local peak = weeklyPeak(P, itemID, low)
+  if peak then
+    return verdict(item, "wait", "Wait for " .. DAY_NAMES[peak.sellDay], "It tends to be dearest then, near " ..
+      money(peak.sellAt) .. ". Seen in " .. peak.seen .. " of " .. peak.of .. " weeks." .. stay)
+  end
+  local known = usual and usual.n >= USUAL_DAYS
+  if known and low * 100 < usual.mid * LOW_PERCENT then
+    return verdict(item, "wait", "Wait for a better price", "Today's lowest is " .. money(low) .. ". It usually goes for " ..
+      money(usual.mid) .. "." .. stay)
+  end
+
+  local ask, deposit, ended = ns.Ledger.asked(args.log, itemID, args.key, args.now)
+  if item.listed > 0 and ended then
+    return verdict(item, "wait", "Check your mail", "The auctions Coinwise saw you list have run out.")
+  end
+  if item.listed > 0 and ask and low < ask then
+    local lost = deposit or P:deposit(itemID, item.listed) / item.listed
+    if item.unit and low < Seller.breakEven(P, itemID, item.listed, item.unit + lost) then
+      return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) ..
+        ". Listing again costs a new deposit, and then nothing is left as profit.")
+    end
+    figures(item, item.listed, low, P.cut, lost * item.listed)
+    item.price, item.lostDeposit = low, true
+    return verdict(item, "lower", "List " .. item.listed .. " again at " .. money(low) .. " each", "You ask " .. money(ask) ..
+      ", others ask " .. money(low) .. ". Cancelling loses the deposit, " .. (deposit and "" or "about ") ..
+      money(math.max(1, math.floor(lost * item.listed + 0.5))) .. ".",
+      "Cancel yours in the Auctions tab, collect the mail, then list them again.")
+  end
+
+  local room = math.floor(P:demand(itemID)) - item.listed
+  if item.free == 0 or (item.listed > 0 and room < 1) then
+    if item.free > 0 then
+      return verdict(item, "wait", "Wait until some sell", "You already list " .. item.listed ..
+        ", about as many as sell in a day.")
+    end
+    if not ask then
+      return verdict(item, "wait", "Compare your price", "Coinwise did not see what you ask. Others ask " .. money(low) .. ".")
+    end
+    return verdict(item, "wait", "Leave them listed", "Nobody asks less than you. Give them time to sell.")
+  end
+  local n = math.min(item.free, math.max(1, room))
+  figures(item, n, low, P.cut)
+  item.price = low
+  local reason = "The price is about as usual."
+  if not known then
+    local days = usual and usual.n or 0
+    reason = "A first guess, from only " .. days .. (days == 1 and " day" or " days") .. " of prices."
+  elseif low > usual.mid then
+    reason = "The price is above usual."
+  end
+  if n < item.free then reason = reason .. " Only about " .. n .. " more will sell in a day, so keep the rest for later." end
+  return verdict(item, "list", "List " .. n .. " now at " .. money(low) .. " each", reason,
+    (item.inBags < n and "Collect your mail first. " or "") .. "Use the Sell tab of the auction house: " .. n .. " at " ..
+      money(low) .. " each.")
+end
+
+local function describe(P, itemID, args)
+  if P:bound(itemID) then return nil end
+  local record = args.holdings[args.key] and args.holdings[args.key][itemID]
+  local latest = P.market.latest[itemID]
+  local listed = record and record.listed or latest and latest.mine or 0
+  local paid, unit, mail = recorded(args.holdings, itemID)
+  local inBags = args.count(itemID)
+  local qty = inBags + mail + listed
+  if qty <= 0 then return nil end
+  local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = inBags + mail,
+    listed = listed, paid = math.min(paid, qty), unit = unit, low = P:low(itemID), usual = P:usual(itemID),
+    sold = P:sold(itemID) }
+  if unit then item.breakEven = Seller.breakEven(P, itemID, qty, unit) end
+  item.ask = listed > 0 and ns.Ledger.asked(args.log, itemID, args.key, args.now) or nil
+  item.place = listed == qty and "Listed" or listed > 0 and "Partly listed" or inBags == 0 and "In the mail" or "Not listed"
+  advise(P, item, args)
+  -- Without a price there is nothing to say about goods that cost nothing and are not for sale.
+  if item.verdict == "none" and not unit and listed == 0 then return nil end
+  -- A vendor's claim is only a hint until one has paid.
+  local claim = P:vendor(itemID)
+  if claim and item.low and not P:vendorProven(itemID) and claim > item.low * (1 - P.cut) then
+    item.hint = "The game lists a vendor price of " .. money(claim) .. ", but no vendor has paid it to you yet."
+  end
+  return item
+end
+
+-- args: holdings (all markets), key (this market), log, now and count(itemID), the units carried or in the bank.
+function Seller.list(P, args)
+  local ids, items = {}, {}
+  for _, known in ipairs({ P.market.latest, P.market.history }) do
+    for itemID in pairs(known) do ids[itemID] = true end
+  end
+  for _, records in pairs(args.holdings) do
+    for itemID in pairs(records) do ids[itemID] = true end
+  end
+  for itemID in pairs(ids) do items[#items + 1] = describe(P, itemID, args) end
+  table.sort(items, function(a, b)
+    if ORDER[a.verdict] ~= ORDER[b.verdict] then return ORDER[a.verdict] < ORDER[b.verdict] end
+    local first, second = (a.low or 0) * a.qty, (b.low or 0) * b.qty
+    if first ~= second then return first > second end
+    return a.itemID < b.itemID
+  end)
+  return items
+end
+
+-- One line for each item whose own sales made the advice more careful.
+function Seller.learned(P)
+  local ids, lines = {}, {}
+  for itemID in pairs(P.lessons.misses or {}) do ids[itemID] = true end
+  for itemID in pairs(P.lessons.cheap or {}) do ids[itemID] = true end
+  for _, itemID in ipairs(ns.Stats.sortedKeys(ids)) do
+    local lesson = P:lesson(itemID)
+    if lesson then
+      local text = P:name(itemID) .. ": "
+      if lesson.back > 0 then
+        text = text .. lesson.back .. " came back unsold, so " ..
+          (P:demand(itemID) < 1 and "none are suggested for now." or "fewer are suggested.")
+      end
+      if lesson.price then
+        text = text .. (lesson.back > 0 and " Sold" or "sold") .. " for less than planned, so " .. money(lesson.price) ..
+          " is now expected."
+      end
+      lines[#lines + 1] = text
+    end
+  end
+  return lines
+end

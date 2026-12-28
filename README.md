@@ -5,6 +5,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 
 - A panel with the best thing to do in town, or farms to run, for 30 minutes, 1 hour or 2 hours.
 - At the auction house: what to buy and why, price history with patterns, and discoveries from your own data.
+- What to do with the goods you hold: list them, wait, lower the price or sell them to a vendor.
+- A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
 
 ## Install
@@ -37,8 +39,21 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 - The auction house keeps 5% of a sale, the neutral one 15%.
 - Gear variants share one price, so crafted gear and other non-stacking goods get no auction play in version 1.
 - It does not buy, post or craft without a click, and it does not post auctions at all.
+- It does not list, cancel or sell anything for you. The Sell tab tells you what to do.
+- The profit log starts when you first log in with this version, for each character. Items are shown for 30 days; the
+  total is kept.
+- It does not time your trading, so the log shows no gold per hour.
 - Every gain is an estimate. Prices move and auctions may not sell.
 - Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.
+
+## What it learns
+
+Only your own last two weeks count, and they only ever make the advice more careful.
+
+- When auctions expire or are cancelled, Coinwise counts on the share of units that did sell. The first time, that
+  share is taken to be at least half.
+- When something sells for more than 10% under the planned price, that lower price is expected from then on, until a
+  sale reaches the plan again.
 
 ## Tests
 

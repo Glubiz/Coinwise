@@ -27,6 +27,7 @@ local function act()
   if not current then return end
   if canCraft(current) then
     local ok, text = ns.Professions.craft(current.play.recipeID, current.play.qty)
+    if ok then ns.Events.fire("PLAN_STARTED", current.play, "craft") end
     message = ok and "Crafting started." or text
   else
     local ok, text = ns.Buyer.openNative(current.itemID)

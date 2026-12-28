@@ -5,6 +5,7 @@ local View = {}
 ns.AuctionView = View
 
 local PAD, HEADER, TABS, HEIGHT = 18, 56, 54, 740
+local TAB_WIDTH, TAB_GAP = 168, 6
 
 local window, toggle, request
 local w = { pages = {} }
@@ -62,9 +63,10 @@ local function build()
 
   local titles = {}
   for i, tab in ipairs(View.tabs) do titles[i] = tab.title end
-  w.tabs = Theme.tabs(window, titles, 168, 42, showTab)
+  local tabWidth = math.min(TAB_WIDTH, math.floor((width - 2 * PAD + TAB_GAP) / #titles) - TAB_GAP)
+  w.tabs = Theme.tabs(window, titles, tabWidth, 42, showTab)
   for i, tab in ipairs(View.tabs) do
-    Theme.place(w.tabs[i], window, PAD + (i - 1) * 174, HEADER)
+    Theme.place(w.tabs[i], window, PAD + (i - 1) * (tabWidth + TAB_GAP), HEADER)
     local page = CreateFrame("Frame", nil, window)
     page:SetSize(width, height - HEADER - TABS)
     Theme.place(page, window, 0, HEADER + TABS)

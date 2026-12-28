@@ -33,7 +33,7 @@ local function held(ns, id)
   return r and { r.qty, r.unit, r.listed or 0, r.mail or 0 }
 end
 
-local function craftNow(ns, m, id, times)
+local function craftNow(m, id, times)
   for _ = 1, times or 1 do m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", id) end
 end
 
@@ -62,7 +62,7 @@ test("goods are followed from buying through crafting, selling, expiry, relistin
   bags(m, { [1] = 14 })
   eq(held(ns, 1), { 10, 100, 0, 0 })
   for left = 12, 8, -2 do
-    craftNow(ns, m, 5)
+    craftNow(m, 5)
     bags(m, { [1] = left, [2] = (14 - left) / 2 })
   end
   eq({ held(ns, 1)[1], held(ns, 2) }, { 8, { 1, 200, 0, 0 } })
@@ -108,7 +108,7 @@ test("casts that outrun the bag counts still carry the cost over", function()
   ns.App.char().recipes[5] = { id = 5, itemID = 2, min = 1, reagents = { { 1, 1 } } }
   ns.Events.fire("BUY_DONE", 1, 3, 300)
   bags(m, { [1] = 3 })
-  craftNow(ns, m, 5, 3)
+  craftNow(m, 5, 3)
   bags(m, { [1] = 0, [2] = 3 })
   eq({ held(ns, 1)[1], held(ns, 2) }, { 0, { 3, 100, 0, 0 } })
 end)
@@ -224,7 +224,7 @@ test("a chain uses the parts you hold and stays within the limit over rounds", f
     ns.Events.fire("BUY_DONE", 200, n, n * G)
     bags(m, { [200] = n })
     for left = n - 1, 0, -1 do
-      craftNow(ns, m, 2)
+      craftNow(m, 2)
       bags(m, { [200] = left, [300] = (m.bags[300] or 0) + 1 })
     end
   end
@@ -289,7 +289,7 @@ test("both markets count towards one limit", function()
 end)
 
 -- A flip of `id` costing 10g, on an item your own sales vouch for.
-local function flipping(ns, m, put, market, id)
+local function flipping(m, put, market, id)
   put(id, { { G, 10 }, { 20 * G, 3000 } }, 20 * G)
   market.sales[id] = { { t = m.now, count = 400, gross = 0 } }
 end
@@ -297,7 +297,7 @@ end
 test("at most half your gold goes into unsold goods, over all items, and a begun plan stays", function()
   local ns, m, put, market = boot(20 * G)
   ns.VendorGoods = {}
-  for id = 1, 3 do flipping(ns, m, put, market, id) end
+  for id = 1, 3 do flipping(m, put, market, id) end
   local function flip(id) return ns.Deals.flip(ns.App.pricing(), id) end
   eq(flip(1).cash, 10 * G)
   -- Half of 20g is 10g: buying part of the plan leaves the rest of it whole.
@@ -377,7 +377,7 @@ test("crafting does not pass for collected mail, whichever is heard first", func
     bags(m, { [1] = 3 })
     for i = 1, 3 do
       if bagsFirst then bags(m, { [1] = 3 - i, [2] = i }) end
-      craftNow(ns, m, 5)
+      craftNow(m, 5)
       bags(m, { [1] = 3 - i, [2] = i })
     end
     eq({ rec(ns, 2).qty, rec(ns, 2).mail, invested(ns) }, { 5, 2, 500 }, tostring(bagsFirst))

@@ -6,6 +6,8 @@ ns.Pricing = Pricing
 
 local SALES_DAYS = 14
 local OWN_SALES = 20
+-- One round of auctions coming back lowers the share counted on to this at most; from the second on, the real share.
+local FIRST_ROUND = 0.5
 local CHANCE = { own = 0.9, some = 0.75, guess = 0.6 }
 local DEPOSIT = 0.2
 -- What the auction house keeps of a sale: faction houses, and the neutral one.
@@ -19,10 +21,12 @@ local MARKET_QTY = 3
 -- Bind on pickup and quest items (retail Enum.ItemBind values, unverified in game).
 local BOUND = { [1] = true, [4] = true }
 
+-- context.lessons is the market whose sales and returned auctions teach; without it, the one priced.
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
-    invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {} }, Pricing)
+    invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {},
+    lessons = context.lessons or context.market, learned = {} }, Pricing)
 end
 
 -- Copper carried; unlimited when the context does not say.
@@ -96,13 +100,45 @@ function Pricing:commodity(id)
   return item.stack ~= 1
 end
 
-function Pricing:sell(id)
+-- What your own last two weeks teach about an item, or nil: back (units returned unsold), share (of the units that
+-- sold, 1 when none came back) and price (what they fetched when that was under the plan). It only ever lowers.
+function Pricing:lesson(id)
+  local lesson = self.learned[id]
+  if lesson ~= nil then return lesson or nil end
+  local since, back, rounds = self.now - SALES_DAYS * 86400, 0, 0
+  for _, miss in ipairs(self.lessons.misses and self.lessons.misses[id] or {}) do
+    if miss.t >= since then back, rounds = back + miss.n, rounds + 1 end
+  end
+  local cheap = self.lessons.cheap and self.lessons.cheap[id]
+  local price = cheap and cheap.t >= since and cheap.unit or nil
+  lesson = false
+  if back > 0 or price then
+    local sold = 0
+    for _, sale in ipairs(self.lessons.sales[id] or {}) do
+      if sale.t >= since then sold = sold + sale.count end
+    end
+    local share = back > 0 and sold / (sold + back) or 1
+    if rounds == 1 then share = math.max(share, FIRST_ROUND) end
+    lesson = { back = back, share = share, price = price }
+  end
+  self.learned[id] = lesson
+  return lesson or nil
+end
+
+-- A price no higher than what your own sales were found to fetch.
+function Pricing:capped(id, unit)
+  local lesson = self:lesson(id)
+  return lesson and lesson.price and math.min(unit, lesson.price) or unit
+end
+
+-- `plain` leaves out what was learned: a lower value of your own goods would make using them look cheaper.
+function Pricing:sell(id, plain)
   if self:bound(id) or not self:commodity(id) then return nil end
   local low = self:low(id)
   if not low or not self:proven(id) then return nil end
   local usual = self:usual(id)
-  if not usual then return low end
-  return math.min(low, usual.mid)
+  local unit = usual and math.min(low, usual.mid) or low
+  return plain and unit or self:capped(id, unit)
 end
 
 -- The game's sell price is only a claim: proven means this account has sold the item to a vendor.
@@ -148,9 +184,10 @@ function Pricing:sold(id)
 end
 
 function Pricing:demand(id)
-  local sold = self:sold(id)
-  if sold >= OWN_SALES then return sold / SALES_DAYS * 1.5 end
-  return math.max(1, self:listed(id) * 0.1)
+  local sold, lesson = self:sold(id), self:lesson(id)
+  local share = lesson and lesson.share or 1
+  if sold >= OWN_SALES then return sold / SALES_DAYS * 1.5 * share end
+  return math.max(1, self:listed(id) * 0.1) * share
 end
 
 function Pricing:confidence(id)
@@ -160,17 +197,24 @@ function Pricing:confidence(id)
   return "guess"
 end
 
-function Pricing:saleChance(id)
-  return CHANCE[self:confidence(id)]
+function Pricing:saleChance(id, plain)
+  local chance, lesson = CHANCE[self:confidence(id)], self:lesson(id)
+  if plain or not lesson then return chance end
+  return math.min(chance, lesson.share)
 end
 
-function Pricing:net(id, unit, qty)
-  if qty <= 0 then return 0 end
-  local chance = self:saleChance(id)
+-- What listing `qty` is expected to cost up front; it comes back with a sale.
+function Pricing:deposit(id, qty)
   local item = self.items[id]
   -- The deposit is charged whether or not a vendor turns out to pay, so the claimed price still counts there.
   local claimed = item and item.vendor or 0
-  local deposit = math.max(1, math.max(claimed, self:vendorFloor(id)) * qty * DEPOSIT)
+  return math.max(1, math.max(claimed, self:vendorFloor(id)) * qty * DEPOSIT)
+end
+
+function Pricing:net(id, unit, qty, plain)
+  if qty <= 0 then return 0 end
+  local chance = self:saleChance(id, plain)
+  local deposit = self:deposit(id, qty)
   return math.floor(unit * qty * (1 - self.cut) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
@@ -217,7 +261,7 @@ end
 -- The sale your own units would have made, and never nothing.
 function Pricing:saleValue(id, qty)
   local vendor = self:vendorFloor(id) * qty
-  local unit = self:sell(id)
+  local unit = self:sell(id, true)
   if not unit then
     -- One absurd listing must not set the value, so the usual price caps it.
     local low, usual = self:low(id), self:usual(id)
@@ -225,7 +269,7 @@ function Pricing:saleValue(id, qty)
     if usual then unit = math.min(low or usual.mid, usual.mid) end
   end
   local value = vendor
-  if unit and not self:bound(id) then value = math.max(value, self:net(id, unit, qty)) end
+  if unit and not self:bound(id) then value = math.max(value, self:net(id, unit, qty, true)) end
   local shop = ns.VendorGoods and ns.VendorGoods[id]
   if shop then value = math.min(value, shop * qty) end
   return math.max(value, qty)

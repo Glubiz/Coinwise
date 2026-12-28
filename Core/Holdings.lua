@@ -188,7 +188,7 @@ function Holdings.seen(records, itemID, qty, now)
 end
 
 -- `records` is the market that listed it; units another market bought are paid for there. What was never seen
--- listed is among the unexplained ones.
+-- listed is among the unexplained ones. Answers how many had a recorded cost, and that cost.
 function Holdings.sale(markets, records, itemID, qty, proceeds, now)
   local entry = record(records, itemID)
   local paid, cost = takeAway(markets, itemID, qty - drop(entry, "listed", qty), now)
@@ -205,6 +205,7 @@ function Holdings.sale(markets, records, itemID, qty, proceeds, now)
   add(entry, "soldCost", cost)
   add(entry, "sold", qty)
   add(entry, "proceeds", proceeds)
+  return paid, cost
 end
 
 -- Units got some other way than through the mail.
@@ -250,23 +251,29 @@ function Holdings.assume(markets, home, goods, carried, now)
   end
 end
 
--- Only units you paid for, and not the listed ones, can be what a vendor got.
+-- Only units you paid for, and not the listed ones, can be what a vendor got. Answers how
+-- many, their cost and what they fetched.
 function Holdings.vendored(markets, itemID, qty, proceeds)
+  local units, spent, got = 0, 0, 0
   for _, records in pairs(markets) do
     local entry = records[itemID]
     local paid = math.min(qty, inBags(entry))
     if paid > 0 then
-      add(entry, "soldCost", take(entry, paid))
+      local cost, part = take(entry, paid), math.floor(proceeds * paid / qty)
+      add(entry, "soldCost", cost)
       add(entry, "sold", paid)
-      add(entry, "proceeds", math.floor(proceeds * paid / qty))
-      qty, proceeds = qty - paid, proceeds - math.floor(proceeds * paid / qty)
+      add(entry, "proceeds", part)
+      units, spent, got = units + paid, spent + cost, got + part
+      qty, proceeds = qty - paid, proceeds - part
     end
-    if qty == 0 then return end
+    if qty == 0 then break end
   end
+  return units, spent, got
 end
 
--- Bought back from a vendor: the cost returns with the goods.
+-- Bought back from a vendor: the cost returns with the goods, and is the answer.
 function Holdings.boughtBack(markets, itemID, qty)
+  local returned = 0
   for _, records in pairs(markets) do
     local entry = records[itemID]
     local back = entry and math.min(qty, entry.sold or 0) or 0
@@ -275,10 +282,11 @@ function Holdings.boughtBack(markets, itemID, qty)
       entry.proceeds = math.floor((entry.proceeds or 0) * (entry.sold - back) / entry.sold)
       entry.sold, entry.soldCost = entry.sold - back, (entry.soldCost or 0) - cost
       addPaid(entry, back, cost)
-      qty = qty - back
+      qty, returned = qty - back, returned + cost
     end
-    if qty == 0 then return end
+    if qty == 0 then break end
   end
+  return returned
 end
 
 -- kind is "expired" or "cancelled": the goods come back by mail.

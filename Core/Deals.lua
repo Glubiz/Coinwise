@@ -325,7 +325,7 @@ function Deals.flip(P, itemID)
     if tier[1] > Deals.FLIP_BELOW * usual.mid or qty + tier[2] > demand then break end
     qty, cost = qty + tier[2], cost + tier[1] * tier[2]
     local following = tiers[i + 1]
-    local unit = usual.mid
+    local unit = P:capped(itemID, usual.mid)
     if following then
       unit = math.min(unit, following[1])
     elseif P:listed(itemID) > qty then

@@ -48,6 +48,19 @@ local function trimMarket(market, day, now)
   end
 end
 
+-- Returned auctions and cheap sales, created when the first one happens.
+local function trimLessons(market, now)
+  for itemID, misses in pairs(market.misses or {}) do
+    for i = #misses, 1, -1 do
+      if misses[i].t < now - SALES_SECONDS then table.remove(misses, i) end
+    end
+    if #misses == 0 then market.misses[itemID] = nil end
+  end
+  for itemID, cheap in pairs(market.cheap or {}) do
+    if cheap.t < now - SALES_SECONDS then market.cheap[itemID] = nil end
+  end
+end
+
 local function trimObserved(observed)
   local ids = {}
   for npcID in pairs(observed) do ids[#ids + 1] = npcID end
@@ -61,6 +74,12 @@ local function trimObserved(observed)
 end
 
 function DB.trim(db, day, now)
-  for _, market in pairs(db.markets) do trimMarket(market, day, now) end
+  for _, market in pairs(db.markets) do
+    trimMarket(market, day, now)
+    trimLessons(market, now)
+  end
+  for _, char in pairs(db.chars) do
+    if char.profit then ns.Ledger.trim(char.profit, day, now) end
+  end
   trimObserved(db.observed)
 end

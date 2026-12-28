@@ -513,6 +513,7 @@ end)
 
 ns.Events.listen("BUY_DONE", function(itemID, qty, total)
   if buying.itemID ~= itemID then return end
+  ns.Events.fire("PLAN_STARTED", buying.item.play, itemID)
   w.message = "Bought " .. qty .. " for " .. Theme.money(total) .. ". It arrives by mail."
   buying.stage = "done"
   if request then request() end

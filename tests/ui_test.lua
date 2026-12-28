@@ -5,7 +5,8 @@ local Mock = dofile("tests/wowmock.lua")
 
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
-local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "TrackerBar", "MinimapButton" }
+local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
+  "ProfitView", "TrackerBar", "MinimapButton" }
 
 -- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
 -- side (0.52 em on average for English text; Arial Narrow is about 0.41).
@@ -371,7 +372,7 @@ local function everyView(m, label)
   end
   click(panel(), "In town")
   m.wait()
-  for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries" }) do
+  for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries", "Sell", "Profit" }) do
     click(auction(), tab)
     m.wait()
     layout(auction(), label .. " " .. tab)
@@ -1874,4 +1875,132 @@ test("a quote within 5% restates the loss at its total, and a dearer one is refu
   m.wait()
   has(auction(), "Refused. The price is now 9g 50s, more than 5% above the plan. Nothing was bought. Scan again")
   eq(button(auction(), "Confirm "), nil)
+end)
+
+-- Goods in every state, with a sale and a returned auction behind them.
+local function trade(ns, m)
+  fill(ns, m)
+  C_AuctionHouse.CalculateCommodityDeposit = function(_, _, qty) return 700000 * qty end
+  local function mail(entry)
+    m.inbox = { entry }
+    m.fire("MAIL_INBOX_UPDATE")
+    m.advance(60)
+  end
+  local function bag(id, n)
+    m.bags[id] = n
+    m.fire("BAG_UPDATE_DELAYED")
+    m.wait(4)
+  end
+  local function buy(id, qty, total, gain, unit)
+    ns.Events.fire("BUY_DONE", id, qty, total)
+    ns.Events.fire("PLAN_STARTED", { kind = "flip", itemID = id, qty = qty, gain = gain, confidence = "some",
+      sum = { { copper = unit * qty } } }, id)
+    bag(id, (m.bags[id] or 0) + qty)
+  end
+  m.bags[4306] = 0
+  buy(1, 12, 300000000, 90000000, 40000000)
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 2, 8, 45000000)
+  m.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  bag(1, 4)
+  buy(3, 10, 200000000, 60000000, 30000000)
+  mail({ name = "Cheap Thing", bid = 90000000, count = 5, daysLeft = 29.9 })
+  bag(3, 5)
+  for _, how in ipairs({ "expired", "canceled" }) do
+    mail({ subject = "Auction " .. how .. ": x", daysLeft = 29.9, items = { { 3, 5 } } })
+    bag(3, 5)
+  end
+  bag(5, 20)
+  -- Usually cheaper than what a vendor has paid.
+  ns.DB.market(ns.App.db, ns.App.marketKey()).history[7] = nil
+  bag(7, 20)
+end
+
+test("Sell gives one verdict a row and the details of the selected one", function()
+  local ns, m = boot()
+  trade(ns, m)
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  has(auction(), "What you hold")
+  has(auction(), "Gold tied up in goods")
+  local seen = {}
+  for _, row in ipairs(rows(auction())) do
+    row.scripts.OnClick(row)
+    m.wait()
+    layout(auction(), "Sell " .. row.item.itemID)
+    has(auction(), plain(ns.Theme.coins(row.item.headline)))
+    seen[row.item.verdict] = true
+    if row.item.itemID == 5 then has(auction(), "No cost recorded, so the profit is not known.") end
+  end
+  eq({ seen.list, seen.lower, seen.vendor, seen.wait }, { true, true, true, true })
+  m.fire("AUCTION_HOUSE_CLOSED")
+  eq(auction().shown, false)
+end)
+
+test("Profit shows the plan against what happened, what was learned and what is tied up", function()
+  local ns, m = boot()
+  trade(ns, m)
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  click(auction(), "Profit")
+  m.wait()
+  layout(auction(), "Profit")
+  for _, text in ipairs({ "Counting since ", "Coinwise expected", "You really made", "Difference", "5 sold, 10 came back in two tries",
+    "What Coinwise learned", "Cheap Thing: 10 came back unsold", "is still tied up in unsold goods." }) do
+    has(auction(), text)
+  end
+  eq(allText(auction()):lower():find("per hour", 1, true), nil, "trading is not timed")
+  ns.Events.fire("AUCTION_RETURNED", 1, 2, "expired")
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "None sold yet, 2 came back")
+  has(auction(), "Not sold")
+  layout(auction(), "Profit with an unsold item")
+  m.advance(10 * 86400)
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "Nothing sold yet.")
+  click(auction(), "30 days")
+  m.wait()
+  has(auction(), "5 sold")
+end)
+
+test("empty Sell and Profit tabs say what to do", function()
+  local ns, m = boot()
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  has(auction(), "Scan at the auction house first.")
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "Goods show up here once you carry or list something")
+  click(auction(), "Profit")
+  m.wait()
+  has(auction(), "Buy from What to buy, sell the goods, then open your mail.")
+end)
+
+test("a purchase and a craft started in the windows are logged as plans", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  local _, total = quote(ns, m, 1)
+  click(auction(), "Confirm ")
+  eq(#ns.App.char().profit.plans, 0, "not before it is bought")
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  assert(total > 0)
+  eq(#ns.App.char().profit.plans, 1)
+end)
+
+test("a craft started on the panel is logged as a plan, also when its materials cost nothing now", function()
+  local ns, m = boot()
+  sharedStock(ns, m, 10)
+  ns.Professions.craft = function() return true end
+  open(ns, m)
+  click(panel(), "Craft")
+  local plans = ns.App.char().profit.plans
+  eq({ #plans, plans[1].parts.craft }, { 1, true })
 end)

@@ -339,10 +339,14 @@ end
 
 local FIGURE_SIZES = { 20, 18, 16, 14 }
 
-local function setFigures(card, play)
-  local amounts = { Theme.figures(play) }
-  for i, value in ipairs(card.values) do value:SetText(Theme.money(amounts[i])) end
-  Theme.color(card.values[3], amounts[3] < 0 and "warn" or "profit")
+-- amounts are copper or words; the one numbered `gain` is coloured by its sign.
+local function setAmounts(card, amounts, gain)
+  for i, value in ipairs(card.values) do
+    local amount = amounts[i]
+    local copper = type(amount) == "number"
+    value:SetText(copper and Theme.money(amount) or amount)
+    Theme.color(value, i == gain and copper and (amount < 0 and "warn" or "profit") or "text")
+  end
   -- Large sums get smaller digits rather than being cut off.
   for _, size in ipairs(FIGURE_SIZES) do
     local fits = true
@@ -354,21 +358,25 @@ local function setFigures(card, play)
   end
 end
 
+local function setFigures(card, play)
+  card:SetAmounts({ Theme.figures(play) }, 3)
+end
+
 Theme.FIGURES_HEIGHT = 62
 
--- "You spend, You get back, Profit" side by side.
-function Theme.figuresCard(parent, width)
+-- Three figures side by side: "You spend, You get back, Profit" unless other titles are given.
+function Theme.figuresCard(parent, width, titles)
   local card = Theme.card(parent, width, Theme.FIGURES_HEIGHT)
   local column = math.floor((width - 16) / 3)
   card.values = {}
-  for i, title in ipairs({ "You spend", "You get back", "Profit" }) do
+  for i, title in ipairs(titles or { "You spend", "You get back", "Profit" }) do
     local label = Theme.text(card, 15, "secondary", column - 6)
     label:SetText(title)
     Theme.place(label, card, 12 + (i - 1) * column, 10)
     card.values[i] = Theme.text(card, 20, "text", column - 6)
     Theme.place(card.values[i], card, 12 + (i - 1) * column, 32)
   end
-  card.SetPlay = setFigures
+  card.SetPlay, card.SetAmounts = setFigures, setAmounts
   return card
 end
 

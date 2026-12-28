@@ -151,7 +151,7 @@ local function read()
         market.sales[itemID] = market.sales[itemID] or {}
         table.insert(market.sales[itemID],
           { t = math.min(now, mail.expiry - MAIL_SECONDS), count = mail.count, gross = mail.gross })
-        ns.Events.fire("AUCTION_SOLD", itemID, mail.count, mail.proceeds)
+        ns.Events.fire("AUCTION_SOLD", itemID, mail.count, mail.proceeds, mail.gross)
         added = true
       end
     end

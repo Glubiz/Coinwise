@@ -14,12 +14,14 @@ Core\History.lua
 Core\Patterns.lua
 Core\DB.lua
 Core\Holdings.lua
+Core\Ledger.lua
 Core\Pricing.lua
 Core\Deals.lua
 Core\Farms.lua
 Core\Session.lua
 Core\Ranker.lua
 Core\Scout.lua
+Core\Seller.lua
 
 Data\VendorGoods.lua
 Data\VendorRefused.lua
@@ -44,4 +46,6 @@ UI\AuctionView.lua
 UI\BuyView.lua
 UI\PriceView.lua
 UI\DiscoveryView.lua
+UI\SellView.lua
+UI\ProfitView.lua
 UI\TrackerBar.lua
