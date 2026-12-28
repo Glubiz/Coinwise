@@ -1,7 +1,7 @@
 -- A small fake of the game APIs Coinwise uses. It proves the logic, not the client.
 local Mock = {}
 
-local SERVICES = { "Events", "Items", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
+local SERVICES = { "Events", "Items", "ScanLog", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
   "Merchant", "Dungeon", "DungeonRuns", "App", "Pins" }
 local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session", "Runs",
   "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns", "Pin" }

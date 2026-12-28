@@ -13,7 +13,7 @@ end
 local function deliver(m, rows)
   m.rows = rows
   m.fire("REPLICATE_ITEM_LIST_UPDATE")
-  for _ = 1, 3 do m.update(1) end
+  for _ = 1, 12 do m.update(1) end
 end
 
 test("scan needs an open auction house and a ready throttle", function()
@@ -210,4 +210,169 @@ test("auctions of your other characters stay buyable but are no rivals", functio
   eq({ latest.checked ~= nil, latest.part }, { true, nil })
   eq(look({ alt }).rival, false)
   eq(look({ { unitPrice = 50, quantity = 3, numOwnerItems = 0 } }).rival, nil)
+end)
+
+local function close(m)
+  m.fire("AUCTION_HOUSE_CLOSED")
+end
+
+local function events(entry, name)
+  local found = {}
+  for _, event in ipairs(entry.events) do
+    if event.e == name then found[#found + 1] = event end
+  end
+  return found
+end
+
+test("a second part of the list that arrives 5 s later is saved in the same scan", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  m.rows = { { 10, 1, 90 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  for _ = 1, 5 do m.update(1) end
+  eq(#m.messages.SCAN_DONE, 0)
+  m.rows = { { 10, 1, 90 }, { 11, 1, 70 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  for _ = 1, 9 do m.update(1) end
+  eq(#m.messages.SCAN_DONE, 0, "the second part restarts the wait")
+  for _ = 1, 3 do m.update(1) end
+  eq(#m.messages.SCAN_DONE, 1)
+  eq(market(ns).latest[11].tiers, { { 70, 1 } })
+end)
+
+test("closing during the wait saves no prices but leaves a log entry", function()
+  local ns, m = ready()
+  m.advance(4)
+  ns.Scanner.scan()
+  m.update(2)
+  m.rows = { { 10, 1, 90, owner = "Other Person" } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  for _ = 1, 3 do m.update(1) end
+  close(m)
+  eq(market(ns).latest, {})
+  eq(market(ns).lastScan, nil)
+  local entry = ns.App.db.scanLog[1]
+  eq(entry.sinceOpen, 4)
+  eq(entry.sinceRequest, nil)
+  eq(entry.firstRead, 3)
+  eq(entry.finished, 5)
+  eq(entry.rows, 1)
+  eq(entry.gap, 2)
+  eq(entry.outcome:find("closed") ~= nil, true)
+  eq(entry.events[1], { t = 0, e = "send", ready = true })
+  eq(events(entry, "list"), { { t = 2, e = "list", rows = 1, old = false } })
+end)
+
+test("the scan log keeps 10 scans, merges bursts and limits the events of one scan", function()
+  local ns, m = ready()
+  for _ = 1, 12 do
+    ns.Scanner.scan()
+    close(m)
+    m.fire("AUCTION_HOUSE_SHOW")
+    m.advance(2)
+  end
+  local log = ns.App.db.scanLog
+  eq(#log, 10)
+  eq(log[10].sinceRequest, 2)
+  ns.Scanner.scan()
+  for _ = 1, 500 do m.fire("AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED") end
+  eq(events(log[10], "MESSAGE_QUEUED"), { { t = 0, e = "MESSAGE_QUEUED", n = 500, last = 0 } })
+  for _ = 1, 100 do
+    m.fire("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+    m.fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+  end
+  eq(#log[10].events, 40)
+  eq(log[10].dropped, 162)
+end)
+
+test("list events after the scan are logged for 5 minutes and change no prices", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  deliver(m, { { 10, 1, 90 } })
+  local entry = ns.App.db.scanLog[1]
+  eq(entry.outcome, "done")
+  eq(entry.rows, 1)
+  local before = #entry.events
+  m.advance(100)
+  m.rows = { { 10, 1, 1 }, { 11, 1, 1 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+  eq(#entry.events, before + 1)
+  eq(entry.events[before + 1], { t = 112, e = "list", rows = 2, old = false })
+  eq(market(ns).latest[10].tiers, { { 90, 1 } })
+  eq(market(ns).latest[11], nil)
+  m.advance(300)
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  eq(#entry.events, before + 1)
+end)
+
+test("a damaged scan log does not stop a scan", function()
+  for _, damaged in ipairs({ "x", 7, { "x" }, { { sentAt = "x" } } }) do
+    local ns, m = mock.boot({ saved = { scanLog = damaged } })
+    m.fire("AUCTION_HOUSE_SHOW")
+    eq(ns.Scanner.scan(), true)
+    deliver(m, { { 10, 1, 90 } })
+    eq(#m.messages.SCAN_DONE, 1)
+    local log = ns.App.db.scanLog
+    eq(log[#log].outcome, "done")
+  end
+end)
+
+test("a list the client already holds when Scan is pressed is not saved as a new one", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  m.rows = { { 10, 1, 90 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.update(1)
+  m.rows = { { 10, 1, 90 }, { 11, 1, 70 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  close(m)
+  m.fire("AUCTION_HOUSE_SHOW")
+  m.advance(5)
+  eq(ns.Scanner.scan(), true)
+  deliver(m, m.rows)
+  eq(#m.messages.SCAN_DONE, 0, "the held list is old")
+  eq(market(ns).latest, {})
+  deliver(m, { { 10, 1, 50 }, { 12, 1, 5 } })
+  eq(#m.messages.SCAN_DONE, 1)
+  eq(market(ns).latest[10].tiers, { { 50, 1 } })
+  m.advance(901)
+  eq(ns.Scanner.scan(), true)
+  deliver(m, m.rows)
+  eq(#m.messages.SCAN_DONE, 1, "the saved list is not a new answer")
+end)
+
+test("a list that empties before it is read keeps the old prices", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  deliver(m, { { 10, 1, 90 } })
+  m.advance(901)
+  ns.Scanner.scan()
+  m.rows = { { 10, 1, 80 }, { 11, 1, 5 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.rows = {}
+  for _ = 1, 12 do m.update(1) end
+  eq(#m.messages.SCAN_DONE, 1)
+  eq(#m.messages.SCAN_FAILED, 1)
+  eq(market(ns).latest[10].tiers, { { 90, 1 } })
+end)
+
+test("a flood of throttle events leaves room for the sends and the list", function()
+  local ns, m = ready()
+  ns.Scanner.scan()
+  for _ = 1, 100 do
+    m.fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+    m.fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+  end
+  for _ = 1, 80 do m.update(1) end
+  m.rows = { { 10, 1, 90 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.update(1)
+  m.rows = { { 10, 1, 90 }, { 11, 1, 70 } }
+  m.update(1)
+  local entry = ns.App.db.scanLog[1]
+  eq(#events(entry, "send"), 2)
+  eq(events(entry, "list")[1].n, 2, "repeats are still merged after events were dropped")
+  eq(events(entry, "rows")[1].rows, 2)
 end)

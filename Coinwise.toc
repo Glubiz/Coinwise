@@ -33,6 +33,7 @@ Data\Farms.lua
 
 Services\Events.lua
 Services\Items.lua
+Services\ScanLog.lua
 Services\Scanner.lua
 Services\Buyer.lua
 Services\Professions.lua

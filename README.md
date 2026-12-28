@@ -26,12 +26,16 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 
 ## First steps
 
-1. Open the auction house and press **Scan** (or type `/cw scan`). A scan can be made every 15 minutes.
+1. Open the auction house and press **Scan** (or type `/cw scan`). A scan can be made every 15 minutes. The game can
+   take a minute or two to send the list, and the button counts the seconds. Keep the auction house open: the scan is
+   saved once the list has not grown for 10 seconds, and closing before that saves no prices.
 2. Open your profession windows once, so your recipes are read.
 3. Scan on a few different days. Price patterns need at least 3 to 5 days, weekly ones about 4 weeks.
 4. Type `/cw` or `/coinwise`, or click the coin button by the minimap, to open the panel. Drag the button to move it.
 
 For now, Coinwise notes your last two dungeon runs on your computer, on its own, to prepare a dungeon tracker.
+It also notes the timing of your last 10 scans there (times, row counts and outcomes, no names or prices), to find out
+why a scan is slow.
 
 ## What it cannot do
 

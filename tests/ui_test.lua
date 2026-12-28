@@ -1047,6 +1047,47 @@ test("scanning, failure, old prices and a closed auction house are explained", f
   has(panel(), "Open the auction house to buy.")
 end)
 
+test("the wait for the list shows the seconds, through a resend too", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now - 7200
+  open(ns, m)
+  m.advance(2)
+  click(panel(), "Scan")
+  m.wait()
+  for _ = 1, 23 do m.update(1) end
+  m.wait()
+  has(panel(), "Asking... 23 s")
+  has(auction(), "Asking... 23 s")
+  has(auction(), "a minute or two")
+  layout(panel(), "asking")
+  layout(auction(), "asking")
+  for _ = 1, 100 do m.update(1) end
+  m.wait()
+  eq(m.count("ReplicateItems"), 2)
+  has(panel(), "Asking... 123 s")
+  layout(panel(), "asking long")
+  layout(auction(), "asking long")
+  m.fire("AUCTION_HOUSE_CLOSED")
+end)
+
+test("after the last row the button says it is checking", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now - 7200
+  open(ns, m)
+  m.advance(2)
+  click(panel(), "Scan")
+  m.rows = { { 10, 1, 90 } }
+  m.fire("REPLICATE_ITEM_LIST_UPDATE")
+  m.update(1)
+  m.wait()
+  has(panel(), "Checking...")
+  layout(panel(), "checking")
+  layout(auction(), "checking")
+  m.fire("AUCTION_HOUSE_CLOSED")
+end)
+
 test("the wait before the next scan is shown", function()
   local ns, m = boot()
   fill(ns, m)

@@ -4,7 +4,7 @@ local Scanner = {}
 ns.Scanner = Scanner
 
 local COOLDOWN, ANSWER_SECONDS, TRIES = 900, 75, 3
-local BUDGET_MS, SETTLE_SECONDS, TIERS = 7, 1, 6
+local BUDGET_MS, SETTLE_SECONDS, TIERS = 7, 10, 6
 local CHECK_ANSWER_SECONDS, CHECK_ITEM_SECONDS = 15, 90
 
 local frame = CreateFrame("Frame")
@@ -45,13 +45,14 @@ function Scanner.canScan()
   return ready(), 0
 end
 
-local function stop()
+local function stop(outcome)
+  ns.ScanLog.finish(outcome, scan.count)
   scan = nil
   frame:SetScript("OnUpdate", nil)
 end
 
 local function fail(text)
-  stop()
+  stop(text)
   ns.Events.fire("SCAN_FAILED", text)
 end
 
@@ -59,6 +60,7 @@ local function request()
   scan.tries = scan.tries + 1
   scan.deadline = GetTime() + ANSWER_SECONDS
   lastSent = GetTime()
+  ns.ScanLog.sent()
   C_AuctionHouse.ReplicateItems()
 end
 
@@ -110,12 +112,23 @@ local function finish()
   market.lastScan = time()
   lastDone = market.lastScan
   lastList = fingerprint(scan.count)
-  stop()
+  stop("done")
   ns.Events.fire("SCAN_DONE")
 end
 
-local function update()
+-- Whole seconds since Scan was pressed, while no list has arrived.
+function Scanner.waited()
+  if scan and not scan.items then return math.floor(GetTime() - scan.started) end
+end
+
+local function update(_, elapsed)
+  ns.ScanLog.frame(elapsed)
   if not scan.items then
+    local waited = Scanner.waited()
+    if waited ~= scan.waited then
+      scan.waited = waited
+      ns.Events.fire("SCAN_WAITING")
+    end
     if GetTime() < scan.deadline then return end
     if scan.tries < TRIES and ready() then return request() end
     if scan.tries < TRIES and GetTime() < scan.deadline + ANSWER_SECONDS then return end
@@ -123,18 +136,26 @@ local function update()
   end
   local start = debugprofilestop()
   local count = C_AuctionHouse.GetNumReplicateItems()
-  if count < scan.index then return fail("The auction list changed while it was read. Nothing was saved.") end
   if count ~= scan.count then
-    scan.count = count
-    scan.changed = GetTime()
+    scan.count, scan.readAt = count, nil
+    ns.ScanLog.rows(count)
   end
+  if count == 0 or count < scan.index then return fail("The auction list changed while it was read. Nothing was saved.") end
+  if scan.index == 0 then ns.ScanLog.firstRead() end
   while scan.index < count do
     readRow(scan.index)
     scan.index = scan.index + 1
     if debugprofilestop() - start >= BUDGET_MS then break end
   end
-  ns.Events.fire("SCAN_PROGRESS", scan.index / count)
-  if scan.index >= count and GetTime() - scan.changed >= SETTLE_SECONDS then finish() end
+  local fraction = scan.index / count
+  if fraction ~= scan.fraction then
+    scan.fraction = fraction
+    ns.Events.fire("SCAN_PROGRESS", fraction)
+  end
+  if fraction < 1 then return end
+  -- The list can come in parts, so it is saved only once it has stopped growing.
+  scan.readAt = scan.readAt or GetTime()
+  if GetTime() - scan.readAt >= SETTLE_SECONDS then finish() end
 end
 
 function Scanner.scan()
@@ -145,7 +166,11 @@ function Scanner.scan()
     if left > 0 then return false, "The next scan is possible in " .. ns.Format.duration(left) .. "." end
     return false, "The auction house is busy. Try again in a moment."
   end
-  scan = { key = ns.App.marketKey(), tries = 0 }
+  -- A list the client already holds is old, also one that was never saved.
+  local held = C_AuctionHouse.GetNumReplicateItems()
+  if not ns.Events.secret(held) and held > 0 then lastList = fingerprint(held) end
+  scan = { key = ns.App.marketKey(), tries = 0, started = GetTime() }
+  ns.ScanLog.start(lastList)
   request()
   frame:SetScript("OnUpdate", update)
   return true
@@ -161,14 +186,15 @@ function Scanner.live(itemID)
 end
 
 ns.Events.on("REPLICATE_ITEM_LIST_UPDATE", function()
-  if not scan or scan.items then return end
+  if not scan and not ns.ScanLog.listening() then return end
   local count = C_AuctionHouse.GetNumReplicateItems()
-  if count == 0 then return end
-  local list = fingerprint(count)
-  if list == lastList then return end
+  if ns.Events.secret(count) then return end
+  local list = count > 0 and fingerprint(count) or nil
+  ns.ScanLog.list(count, list)
+  if not scan or scan.items or not list or list == lastList then return end
   lastList = list
   scan.items, scan.index, scan.count = {}, 0, count
-  scan.changed, scan.t = GetTime(), time()
+  scan.t = time()
 end)
 
 function Scanner.cancelCheck()

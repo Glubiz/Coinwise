@@ -407,8 +407,11 @@ local function updateScan(widget)
   local button, note = widget.button, Theme.scan.message
   local ok, left = ns.Scanner.canScan()
   if Theme.scan.running then
-    local fraction = Theme.scan.fraction
-    button:SetLabel(fraction and ("Reading " .. math.floor(fraction * 100) .. "%") or "Asking...")
+    local fraction, waited = Theme.scan.fraction, ns.Scanner.waited()
+    local label = waited and ("Asking... " .. waited .. " s") or "Asking..."
+    if waited then note = "The game can take a minute or two. Keep the auction house open." end
+    if fraction then label = fraction < 1 and ("Reading " .. math.floor(fraction * 100) .. "%") or "Checking..." end
+    button:SetLabel(label)
     button:SetActive(false)
   elseif not ns.Scanner.isOpen() then
     button:SetLabel("Scan")
@@ -449,6 +452,10 @@ function Theme.scanWidget(parent, noteWidth)
 end
 
 ns.Events.on("AUCTION_HOUSE_SHOW", function() Theme.scan.message = nil end)
+ns.Events.listen("SCAN_WAITING", function()
+  Theme.scan.running = true
+  updateScans()
+end)
 ns.Events.listen("SCAN_PROGRESS", function(fraction)
   Theme.scan.running, Theme.scan.fraction = true, fraction
   updateScans()
