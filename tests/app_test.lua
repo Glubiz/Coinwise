@@ -96,7 +96,7 @@ test("a bought reagent counts as owned while it is still in the mail", function(
   m.bags[10] = 7
   m.fire("BAG_UPDATE_DELAYED")
   eq(ns.App.pricing():owned(10), 7)
-  eq(ns.App.char().bought[10], nil)
+  eq(ns.App.char().holdings[ns.App.marketKey()][10].mail, 0)
 end)
 
 test("bag changes refresh owned counts and announce it once per frame", function()
@@ -145,8 +145,15 @@ local function onlyB(ns)
 end
 
 local function paid(ns)
-  local all = ns.App.char().paid
-  return all and all[ns.App.marketKey()][1]
+  local record = ns.App.char().holdings[ns.App.marketKey()][1]
+  if record and record.qty > 0 then return { qty = record.qty, unit = record.unit } end
+end
+
+-- Lets the delayed shrinking of paid records run.
+local function bags(m)
+  m.fire("BAG_UPDATE_DELAYED")
+  for _, timer in ipairs(m.timers) do timer[2]() end
+  m.timers = {}
 end
 
 test("goods bought as asked cost what was paid, also after a relog and after the mail is taken", function()
@@ -158,7 +165,7 @@ test("goods bought as asked cost what was paid, also after a relog and after the
   onlyB(ns2)
   m2.bags[1] = 20
   m2.fire("BAG_UPDATE_DELAYED")
-  eq(ns2.App.char().bought[1], nil)
+  eq(ns2.App.char().holdings[ns2.App.marketKey()][1].mail, 0)
   eq(paid(ns2), { qty = 20, unit = 500 })
   onlyB(ns2)
 end)
@@ -166,7 +173,7 @@ end)
 test("the plan survives buying with the last of the gold, in the mail and after", function()
   local ns, m, market = cheapReagent()
   -- The gold cap alone: the limit on unsold goods has its own tests.
-  ns.Pricing.RISK_PERCENT = 100
+  ns.Pricing.RISK_PERCENT, ns.Pricing.INVESTED_PERCENT = 100, 100
   m.money = 11000
   buyCheap(ns, market)
   m.money = 1000
@@ -179,6 +186,7 @@ end)
 
 test("a gold change replans at once and redraws once for a burst", function()
   local ns, m, market = cheapReagent()
+  ns.Pricing.INVESTED_PERCENT = 100
   market.sales[3] = { { t = m.now, count = 200, gross = 0 } }
   ns.App.char().recipes[9] = RECIPE
   local function crafts() return ns.App.plays("town", 60).ranked[1] end
@@ -200,6 +208,7 @@ end)
 
 test("away from the auction house a gold change waits for it to open", function()
   local ns, m, market = cheapReagent()
+  ns.Pricing.INVESTED_PERCENT = 100
   market.sales[3] = { { t = m.now, count = 200, gross = 0 } }
   ns.App.char().recipes[9] = RECIPE
   m.money = 0
@@ -256,18 +265,18 @@ test("the paid record shrinks with the stock and never outlives it", function()
   local ns, m, market = cheapReagent()
   buyCheap(ns, market)
   m.bags[1] = 20
-  m.fire("BAG_UPDATE_DELAYED")
+  bags(m)
   m.bags[1] = 4
-  m.fire("BAG_UPDATE_DELAYED")
+  bags(m)
   eq(paid(ns), { qty = 4, unit = 500 })
   local P = ns.App.pricing()
   eq(P:ownedValue(1, 4), 2000)
   m.bags[1] = 10
-  m.fire("BAG_UPDATE_DELAYED")
+  bags(m)
   P = ns.App.pricing()
   eq(P:ownedValue(1, 10), 2000 + P:net(1, P:sell(1), 6))
   m.bags[1] = 0
-  m.fire("BAG_UPDATE_DELAYED")
+  bags(m)
   eq(paid(ns), nil)
 end)
 
@@ -278,5 +287,5 @@ test("saved data without a paid record still plans", function()
   local P = ns.App.pricing()
   eq(P:ownedValue(1, 20), P:net(1, P:sell(1), 20))
   m.fire("BAG_UPDATE_DELAYED")
-  eq(ns.App.char().paid, nil)
+  eq(paid(ns), nil)
 end)

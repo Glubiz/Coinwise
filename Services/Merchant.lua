@@ -18,7 +18,8 @@ local function buyback()
     local _, _, price, quantity = GetBuybackItemInfo(i)
     if itemID and itemID > 0 and price and price > 0 and quantity and quantity > 0 then
       local key = itemID .. ":" .. quantity .. ":" .. price
-      entries[key] = entries[key] or { itemID = itemID, unit = math.floor(price / quantity), count = 0 }
+      entries[key] = entries[key] or
+        { itemID = itemID, unit = math.floor(price / quantity), qty = quantity, price = price, count = 0 }
       entries[key].count = entries[key].count + 1
     end
   end
@@ -30,7 +31,9 @@ local function checkSales()
   if not sold then return end
   local now, changed = buyback(), false
   for key, entry in pairs(now) do
-    if entry.count > (sold[key] and sold[key].count or 0) then
+    local new = entry.count - (sold[key] and sold[key].count or 0)
+    if new > 0 then
+      ns.Events.fire("VENDOR_SOLD", entry.itemID, new * entry.qty, new * entry.price)
       changed = learn(entry.itemID, entry.unit) or changed
       attempts[entry.itemID] = nil
     end

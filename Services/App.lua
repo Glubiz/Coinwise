@@ -9,9 +9,15 @@ local reminded = {}
 local openKey
 local planned, plannedFor
 local counts, announced = {}, nil
-local redrawQueued, moneyMissed = false, false
+local redrawQueued, moneyMissed, trimQueued = false, false, false
+local posting
+local merchantBuys = {}
+-- Reagents crafted away that the bag counts may not show yet.
+local used = {}
+local MERCHANT_SECONDS = 10
 local MONEY_SECONDS = 5
-local MAIL_SECONDS = 30 * 86400
+-- The game removes goods and reports why in no fixed order, so a paid record waits before it shrinks.
+local TRIM_SECONDS = 3
 
 function App.day(t)
   t = t or time()
@@ -31,6 +37,7 @@ end
 function App.char()
   local char = ns.DB.char(App.db, GetRealmName() .. "-" .. UnitName("player"))
   char.level = UnitLevel("player")
+  if not char.holdings or char.paid or char.bought then ns.Holdings.migrate(char, App.marketKey(true)) end
   return char
 end
 
@@ -39,10 +46,32 @@ local function carried(itemID)
   return C_Item.GetItemCount(itemID, true, false, true, true)
 end
 
--- Purchases wait in the mail, where the client does not count them.
+-- Purchases and returned auctions wait in the mail, where the client does not count them.
 local function inMail(itemID)
-  local bought = App.char().bought
-  return bought and bought[itemID] and bought[itemID].qty or 0
+  local total = 0
+  for _, records in pairs(App.char().holdings) do
+    total = total + (records[itemID] and records[itemID].mail or 0)
+  end
+  return total
+end
+
+local function holdings(key)
+  local all = App.char().holdings
+  all[key] = all[key] or {}
+  return all[key]
+end
+
+-- The market whose records list the item; the faction one otherwise.
+local function listedIn(itemID)
+  local home = App.marketKey(true)
+  for key, records in pairs(App.char().holdings) do
+    local listed = records[itemID] and records[itemID].listed or 0
+    local atHome = App.char().holdings[home]
+    if listed > 0 and (key == home or not (atHome and atHome[itemID] and (atHome[itemID].listed or 0) > 0)) then
+      return records
+    end
+  end
+  return holdings(home)
 end
 
 local owned = setmetatable({}, { __index = function(_, itemID)
@@ -51,9 +80,10 @@ local owned = setmetatable({}, { __index = function(_, itemID)
 end })
 
 function App.pricing()
-  local key, paid = App.marketKey(), App.char().paid
+  local key, all = App.marketKey(), App.char().holdings
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
-    day = App.day(), now = time(), owned = owned, paid = paid and paid[key], money = GetMoney(),
+    day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all), invested = ns.Holdings.invested(all),
+    money = GetMoney(),
     vendorSeen = App.db.vendorSeen, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
@@ -142,57 +172,122 @@ local function forget()
   plannedFor = nil
 end
 
--- A purchase leaves the mail count as the bags grow by it.
-local function settleMail()
-  local bought = App.char().bought or {}
-  for itemID, entry in pairs(bought) do
-    local have = carried(itemID)
-    entry.qty = entry.qty - math.max(0, have - entry.had)
-    entry.had = have
-    if entry.qty <= 0 or time() - entry.t > MAIL_SECONDS then bought[itemID] = nil end
-  end
+-- Recounts what is owned on the next look and tells the windows.
+local function changed()
+  counts = {}
+  forget()
+  ns.Events.fire("DATA_CHANGED")
 end
 
--- A paid price covers only units you still have, so it never outlives the goods.
-local function trimPaid()
-  for _, records in pairs(App.char().paid or {}) do
-    for itemID, record in pairs(records) do
-      record.qty = math.min(record.qty, carried(itemID) + inMail(itemID))
-      if record.qty <= 0 then records[itemID] = nil end
-    end
-  end
+local function settle()
+  for _, records in pairs(App.char().holdings) do ns.Holdings.settle(records, carried, time()) end
 end
 
-local function remember(itemID, qty, total)
-  trimPaid()
-  local char, key = App.char(), App.marketKey()
-  char.paid = char.paid or {}
-  char.paid[key] = char.paid[key] or {}
-  local record = char.paid[key][itemID] or { qty = 0, unit = 0 }
-  record.unit = (record.unit * record.qty + total) / (record.qty + qty)
-  record.qty = record.qty + qty
-  char.paid[key][itemID] = record
+local function trim(check)
+  return ns.Holdings.trim(App.char().holdings, carried, check)
 end
 
 ns.Events.listen("BUY_DONE", function(itemID, qty, total)
-  remember(itemID, qty, total)
-  local char = App.char()
-  char.bought = char.bought or {}
-  local entry = char.bought[itemID] or { qty = 0, had = carried(itemID) }
-  entry.qty, entry.t = entry.qty + qty, time()
-  char.bought[itemID] = entry
+  trim()
+  ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
 end)
 
-ns.Events.on("BAG_UPDATE_DELAYED", function()
-  settleMail()
-  trimPaid()
-  local changed = false
-  for itemID, count in pairs(counts) do
-    if carried(itemID) + inMail(itemID) ~= count then changed = true end
+ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds)
+  ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds)
+  forget()
+end)
+
+ns.Events.listen("AUCTION_RETURNED", function(itemID, qty, kind)
+  ns.Holdings.returned(listedIn(itemID), itemID, qty, kind, carried(itemID), time())
+  counts[itemID] = nil
+  forget()
+end)
+
+ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
+  ns.Holdings.vendored(App.char().holdings, itemID, qty, proceeds)
+  forget()
+end)
+
+-- The created event names no item, so the post call is remembered for it.
+local function post(location, _, qty)
+  posting = { itemID = C_Item.GetItemID(location), qty = qty }
+end
+
+hooksecurefunc(C_AuctionHouse, "PostItem", post)
+hooksecurefunc(C_AuctionHouse, "PostCommodity", post)
+
+ns.Events.on("AUCTION_HOUSE_AUCTION_CREATED", function()
+  if not posting then return end
+  ns.Items.get(posting.itemID)
+  ns.Holdings.post(holdings(App.marketKey()), posting.itemID, posting.qty, time())
+  posting = nil
+  changed()
+end)
+
+ns.Events.on("OWNED_AUCTIONS_UPDATED", function()
+  local active = {}
+  for _, auction in ipairs(C_AuctionHouse.GetOwnedAuctions()) do
+    if auction.status == Enum.AuctionStatus.Active then
+      local itemID = auction.itemKey.itemID
+      active[itemID] = (active[itemID] or 0) + auction.quantity
+    end
   end
-  if not changed then return end
+  local records, raised = holdings(App.marketKey()), false
+  for itemID, qty in pairs(active) do raised = ns.Holdings.seen(records, itemID, qty, time()) or raised end
+  if raised then changed() end
+end)
+
+ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+  if unit ~= "player" or ns.Events.secret(spellID) then return end
+  local recipe = App.char().recipes[spellID]
+  if not recipe then return end
+  ns.Holdings.craft(App.char().holdings, holdings(App.marketKey()), recipe,
+    function(itemID) return carried(itemID) - (used[itemID] or 0) end)
+  for _, reagent in ipairs(recipe.reagents) do used[reagent[1]] = (used[reagent[1]] or 0) + reagent[2] end
+  forget()
+end)
+
+-- A merchant purchase counts once the gold is gone. Vendor goods are counted from the bags instead.
+hooksecurefunc("BuyMerchantItem", function(index, quantity)
+  local info, itemID = C_MerchantFrame.GetItemInfo(index), GetMerchantItemID(index)
+  if not info or not itemID or ns.VendorGoods[itemID] or info.price <= 0 then return end
+  local qty = quantity or info.stackCount
+  merchantBuys[#merchantBuys + 1] = { itemID = itemID, qty = qty,
+    cost = math.floor(info.price * qty / info.stackCount), money = GetMoney(), t = GetTime() }
+end)
+
+local function confirmMerchantBuys()
+  while merchantBuys[1] do
+    local buy = merchantBuys[1]
+    local paid = GetMoney() <= buy.money - buy.cost
+    if not paid and GetTime() - buy.t <= MERCHANT_SECONDS then return end
+    table.remove(merchantBuys, 1)
+    if paid then
+      ns.Holdings.add(holdings(App.marketKey()), buy.itemID, buy.qty, buy.cost)
+      for _, later in ipairs(merchantBuys) do later.money = later.money - buy.cost end
+      forget()
+    end
+  end
+end
+
+ns.Events.on("BAG_UPDATE_DELAYED", function()
+  used = {}
+  settle()
+  ns.Holdings.assume(App.char().holdings, holdings(App.marketKey()), ns.VendorGoods, carried)
+  if not trimQueued and trim(true) then
+    trimQueued = true
+    C_Timer.After(TRIM_SECONDS, function()
+      trimQueued = false
+      if trim() then changed() end
+    end)
+  end
+  local differs = false
+  for itemID, count in pairs(counts) do
+    if carried(itemID) + inMail(itemID) ~= count then differs = true end
+  end
+  if not differs then return end
   counts = {}
   forget()
   if announced == GetTime() then return end
@@ -203,6 +298,7 @@ end)
 -- Planning is slow enough to hitch while looting, so only an open auction house redraws for coins.
 -- One redraw covers a few seconds of them; a closed one catches up when it opens.
 ns.Events.on("PLAYER_MONEY", function()
+  confirmMerchantBuys()
   forget()
   if not ns.Scanner.isOpen() then
     moneyMissed = true

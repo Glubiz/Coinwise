@@ -25,6 +25,11 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
   testing one.
 - Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
   vendor price at most 1%.
+- At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
+  before are exempt.
+- It knows what you paid from your purchases, sales mail and auctions. It loses track of goods you mail to another
+  character or trade away, and does not record gear and other single auctions bought in the game's own window.
+  What vendors sell always counts at the vendor price.
 - The auction house keeps 5% of a sale, the neutral one 15%.
 - Gear variants share one price, so crafted gear and other non-stacking goods get no auction play in version 1.
 - It does not buy, post or craft without a click, and it does not post auctions at all.

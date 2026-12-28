@@ -5,6 +5,8 @@ local Theme = ns.Theme
 local PAD = 18
 local TIERS, TIER_HEIGHT, LEAST_TIERS, SKIPS = 6, 22, 3, 3
 local ROW_HEIGHT, LIST_TOP = 84, 74
+-- A plan taking more than this percent of your gold says what can be lost.
+local BIG_PERCENT = 25
 
 local list, request, wanted
 local w = { tiers = {}, skips = {} }
@@ -176,6 +178,7 @@ local function buildBuy(page, width, height, redraw)
   w.status = Theme.text(panel, 15, "secondary", detail, true)
   w.status:SetMaxLines(3)
   w.mail = Theme.text(panel, 15, "warn", detail - 100, true)
+  w.loss = Theme.text(panel, 15, "warn", detail, true)
   w.dismiss = Theme.button(page, 90, 34, "control", "Dismiss", function()
     unknown = {}
     request()
@@ -190,7 +193,7 @@ end
 
 local function buyItems(P, result)
   local items, counted, summed, used = {}, {}, {}, {}
-  local spend, make = 0, 0
+  local spend, make, risked = 0, 0, 0
   for _, buy in ipairs(ns.Ranker.buys(result)) do
     local play = buy.play
     items[#items + 1] = { key = play.id .. ":" .. buy.itemID, buy = buy, play = play,
@@ -208,10 +211,11 @@ local function buyItems(P, result)
       for _, held in ipairs(play.owned or {}) do
         if used[held.itemID] then free = false end
       end
-      if free and spend + play.cash <= P:cash() then
+      local risk = play.risk and play.risk.sales and play.cash or 0
+      if free and spend + play.cash <= P:cash() and (risk == 0 or risked + risk <= P:room()) then
         for _, buy in ipairs(play.buys) do summed[buy.itemID] = true end
         for _, held in ipairs(play.owned or {}) do used[held.itemID] = true end
-        spend, make = spend + play.cash, make + play.gain
+        spend, make, risked = spend + play.cash, make + play.gain, risked + risk
       end
     end
   end
@@ -325,6 +329,16 @@ local function drawButtons(item)
   w.second:SetActive(stage ~= "confirming")
 end
 
+local LIMITS = { [ns.Deals.NO_GOLD] = true, [ns.Deals.RISKY] = true, [ns.Deals.HALF] = true,
+  [ns.Deals.NEAR_HALF] = true }
+
+-- A proven vendor sale carries no risk, so it has nothing to say.
+local function lossWarning(P, play)
+  if not play.risk or not P.money or play.cash * 100 <= P.money * BIG_PERCENT then return nil end
+  return "If nothing sells, you lose up to " .. Theme.money(play.cash) .. " (" ..
+    math.floor(play.cash * 100 / P.money + 0.5) .. "% of your gold)."
+end
+
 local function drawDetail(P, item)
   local buy, play, flow = item.buy, item.play, w.flow
   w.icon:SetItem(buy.itemID, buy.qty)
@@ -355,7 +369,7 @@ local function drawDetail(P, item)
   w.limit:SetText(limit)
   w.figures:SetPlay(play)
   local note = Theme.figuresNote(play)
-  if play.limitWhy == ns.Deals.NO_GOLD or play.limitWhy == ns.Deals.RISKY then note = (note == "" and "" or note .. " ") .. play.limitWhy end
+  if LIMITS[play.limitWhy] then note = (note == "" and "" or note .. " ") .. play.limitWhy end
   w.note:SetText(note)
   w.sure:SetText(Theme.coins(play.sure))
   local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +
@@ -365,12 +379,18 @@ local function drawDetail(P, item)
   local statusTop = w.detailHeight - 74 - (said and math.max(18, w.status:GetStringHeight()) or 0)
   local mailTop = statusTop
   if w.mail:IsShown() then mailTop = statusTop - (said and 6 or 0) - math.max(34, w.mail:GetStringHeight()) end
-  local room = math.floor((mailTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
+  local loss = lossWarning(P, play)
+  w.loss:SetShown(loss ~= nil)
+  w.loss:SetText(loss or "")
+  local lossTop = mailTop
+  if loss then lossTop = mailTop - 6 - w.loss:GetStringHeight() end
+  local room = math.floor((lossTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
   local least = math.min(TIERS, math.max(LEAST_TIERS, used))
   local extra = math.max(0, math.min(least, #tiers) - room) * TIER_HEIGHT
   ns.AuctionView.stretch(extra)
   w.detail:SetHeight(w.detailHeight + extra)
-  statusTop, mailTop = statusTop + extra, mailTop + extra
+  statusTop, mailTop, lossTop = statusTop + extra, mailTop + extra, lossTop + extra
+  Theme.place(w.loss, w.detail, 0, lossTop)
   drawTiers(tiers, buy, math.max(least, room))
   local usual = P:usual(buy.itemID)
   w.usual:SetText(usual and ("Usually " .. Theme.shortMoney(usual.mid) .. ", " .. usual.n .. " days") or
@@ -429,8 +449,9 @@ local function drawBuy()
   w.current, w.cash = current, P:cash()
   w.detail:SetHeight(w.detailHeight)
   w.have:SetText("You have " .. Theme.shortMoney(GetMoney()))
-  w.spend:SetText(current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
-    ", if it all sells.") or "")
+  local totals = current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
+    ", if it all sells.") or ""
+  w.spend:SetText(P:full() and ns.Deals.HALF or totals)
 
   -- A tested item you still hold comes first: selling it costs nothing and proves the price.
   local skips = {}

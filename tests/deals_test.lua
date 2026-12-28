@@ -289,7 +289,9 @@ test("owned materials are not cash, vendor materials are", function()
 end)
 
 test("a flip buys whole steps it can pay for, a vendor flip part of one", function()
+  -- Only the older limits are under test; the one on all unsold goods has its own.
   local w = flipping(6, { { 500, 4 }, { 600, 4 }, { 1000, 100 } })
+  w.ns.Pricing.INVESTED_PERCENT = 100
   w.market.sales[1] = { { t = h.NOW, count = 400, gross = 0 } }
   w.ns.Pricing.saleChance = function() return 1 end
   eq(w.ns.Deals.flip(withMoney(w, 1999), 1), nil)
@@ -298,6 +300,7 @@ test("a flip buys whole steps it can pay for, a vendor flip part of one", functi
   eq(w.ns.Deals.flip(withMoney(w, 4400), 1).qty, 8)
 
   w = h.world()
+  w.ns.Pricing.INVESTED_PERCENT = 100
   w.put(1, { vendor = 100, proven = true, tiers = { { 60, 5 } } })
   p = w.ns.Deals.vendorFlip(withMoney(w, 130), 1)
   eq({ p.qty, p.gain, p.cash, p.limitWhy }, { 2, 80, 120, "That is all your gold pays for." })
@@ -403,8 +406,10 @@ test("goods you never sold put at most 10% of your gold at risk", function()
 end)
 
 test("your own sales raise the limit, and from 20 sold there is none", function()
+  -- Only the older limits are under test; the one on all unsold goods has its own.
   local function qty(sold)
     local w = glut(sold)
+    w.ns.Pricing.INVESTED_PERCENT = 100
     local p = w.ns.Deals.flip(carrying(w, 50 * GOLD), 1)
     return p and p.qty or 0
   end

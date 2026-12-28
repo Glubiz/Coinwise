@@ -12,6 +12,8 @@ local DEPOSIT = 0.2
 Pricing.CUT, Pricing.NEUTRAL_CUT = 0.05, 0.15
 -- Percent of your gold one item may have at risk until your own sales vouch for it, and for a vendor price test.
 Pricing.RISK_PERCENT, Pricing.TEST_PERCENT = 10, 1
+-- Percent of your gold, carried and invested together, that may sit in unsold goods.
+Pricing.INVESTED_PERCENT = 50
 -- One or two listings can ask anything, so they do not make a price.
 local MARKET_QTY = 3
 -- Bind on pickup and quest items (retail Enum.ItemBind values, unverified in game).
@@ -20,12 +22,22 @@ local BOUND = { [1] = true, [4] = true }
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
-    unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {} }, Pricing)
+    invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {} }, Pricing)
 end
 
 -- Copper carried; unlimited when the context does not say.
 function Pricing:cash()
   return self.money or math.huge
+end
+
+-- New money that may still go into goods for the auction house.
+function Pricing:room()
+  if not self.money then return math.huge end
+  return math.floor((self.money + self.invested) * Pricing.INVESTED_PERCENT / 100 - self.invested)
+end
+
+function Pricing:full()
+  return self.invested > 0 and self:room() <= 0
 end
 
 function Pricing:usual(id)
@@ -166,27 +178,39 @@ function Pricing:owned(id)
   return self.stock[id] or 0
 end
 
--- Units a day you can still add, after what you already hold or have listed.
-function Pricing:wanted(id)
-  local latest = self.market.latest[id]
-  return math.max(0, self:demand(id) - self:owned(id) - (latest and latest.mine or 0))
+-- Units you already have: bags, bank, mail and your auctions, seen by the last scan or posted since.
+function Pricing:held(id)
+  local latest, record = self.market.latest[id], self.paid[id]
+  return self:owned(id) + math.max(latest and latest.mine or 0, record and record.listed or 0)
 end
 
--- Units you already have: bags, bank and mail, and what the last scan saw listed.
-function Pricing:held(id)
-  local latest = self.market.latest[id]
-  return self:owned(id) + (latest and latest.mine or 0)
+-- Units a day you can still add, after what you already hold or have listed.
+function Pricing:wanted(id)
+  return math.max(0, self:demand(id) - self:held(id))
+end
+
+-- How many of `qty` units used from your own were paid for. The free ones go first, so buying more of an item
+-- never changes what a plan already held.
+function Pricing:paidUnits(id, qty)
+  local record = self.paid[id]
+  if not record then return 0 end
+  local paid = math.max(0, record.qty - (record.listed or 0))
+  local free = math.max(0, self:owned(id) - paid)
+  return math.max(0, math.min(paid, qty - free))
 end
 
 -- Whether a plan that leaves you `units` more of an item stays within the limit. cash is new money and sunk what
 -- already went into its materials. With `sales`, your own sales of the item raise the limit.
 function Pricing:fits(id, units, cash, sunk, sales)
   if not self.money or cash == 0 then return true end
+  if sales and cash > self:room() then return false end
   local held = self:held(id)
   if sales and (self:confidence(id) == "own" or held + units <= self:sold(id)) then return true end
   local record = self.paid[id]
   local bought = record and math.min(held, record.qty) or 0
-  local stuck = sunk + (record and record.unit * bought or 0) + (held - bought) * (cash + sunk) / units
+  -- Units without a paid record are taken to have cost what you paid last, or else what they would today.
+  local each = record and record.unit > 0 and record.unit or (cash + sunk) / units
+  local stuck = sunk + (record and record.unit * bought or 0) + (held - bought) * each
   return math.floor(cash + stuck + 0.5) * 100 <= math.floor(self.money + stuck + 0.5) * Pricing.RISK_PERCENT
 end
 
@@ -209,8 +233,7 @@ end
 
 -- What using your own units costs: units bought through Coinwise never more than you paid.
 function Pricing:ownedValue(id, qty)
-  local record = self.paid[id]
-  local bought = record and math.min(qty, record.qty) or 0
+  local record, bought = self.paid[id], self:paidUnits(id, qty)
   if bought == 0 then return self:saleValue(id, qty) end
   local cost = math.min(self:saleValue(id, bought), math.floor(record.unit * bought + 0.5))
   if qty > bought then cost = cost + self:saleValue(id, qty - bought) end

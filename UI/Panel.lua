@@ -138,6 +138,7 @@ local function build()
   for i = 1, TRIES do w.tries[i] = farmButtons() end
   w.here = Theme.button(window, CONTENT, 42, "control", "Start here", function() start(nil) end)
   w.message = Theme.text(window, 16, "accent", CONTENT, true)
+  w.half = Theme.text(window, 16, "warn", CONTENT, true)
 
   request = Theme.watch(window, Panel.draw, 30)
   w.scan.changed = request
@@ -145,7 +146,7 @@ end
 
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
-    "here", "message" }) do
+    "here", "message", "half" }) do
     w[key]:Hide()
   end
   for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries }) do
@@ -340,6 +341,7 @@ function Panel.draw()
   local P = ns.App.pricing()
   local result = ns.App.plays()
   local scanned = P.market.lastScan ~= nil
+  if P:full() then flow.say(w.half, ns.Deals.HALF, 10) end
   if not scanned then flow.say(w.empty, "Scan at the auction house first.", 10) end
   if ns.App.db.settings.mode == "farm" then
     farming(P, result)

@@ -13,6 +13,7 @@ Core\Ladder.lua
 Core\History.lua
 Core\Patterns.lua
 Core\DB.lua
+Core\Holdings.lua
 Core\Pricing.lua
 Core\Deals.lua
 Core\Farms.lua

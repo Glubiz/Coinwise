@@ -262,7 +262,9 @@ test("an absurd listing today does not raise the price a find is built on", func
   eq(f.gain < 1000, true)
 end)
 
+-- The limit on all unsold goods is off, so each older limit is tested alone; it has its own tests.
 local function rich(w, money)
+  w.ns.Pricing.INVESTED_PERCENT = 100
   w.P.money = money
   return w
 end

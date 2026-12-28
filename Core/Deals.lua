@@ -15,6 +15,8 @@ Deals.MIN_RETURN = 10
 Deals.NO_GOLD = "That is all your gold pays for."
 Deals.RISKY = "Limited to " .. ns.Pricing.RISK_PERCENT .. "% of your gold until you have sold this yourself."
 Deals.SELL_FIRST = "You have one. Sell it to a vendor before getting more."
+Deals.HALF = "Half your gold is in unsold goods. Sell some before buying more."
+Deals.NEAR_HALF = "Limited so that at most half your gold is in unsold goods."
 local TOO_RISKY = "Buying it would put over " .. ns.Pricing.RISK_PERCENT ..
   "% of your gold at risk before you have sold it yourself."
 local TEST_DEAR = "One costs over " .. ns.Pricing.TEST_PERCENT ..
@@ -40,6 +42,12 @@ function Deals.sure(P, itemID, confidence)
     return "Less sure. Based on " .. P:usual(itemID).n .. " days of prices, not on your own sales."
   end
   return "A first guess. Scan for a few more days."
+end
+
+-- Which of the two limits on unsold goods stops a purchase of `cash`.
+function Deals.blocked(P, cash)
+  if cash <= P:room() then return Deals.RISKY end
+  return P:full() and Deals.HALF or Deals.NEAR_HALF
 end
 
 local function claimReason(price)
@@ -94,7 +102,7 @@ function Deals.shop(P, needs)
       basket.owned[#basket.owned + 1] = { itemID = itemID, qty = held }
       basket.ownedCost = basket.ownedCost + P:ownedValue(itemID, held)
       local record = P.paid[itemID]
-      if record then basket.paidCost = basket.paidCost + record.unit * math.min(held, record.qty) end
+      if record then basket.paidCost = basket.paidCost + record.unit * P:paidUnits(itemID, held) end
       need = need - held
     end
     local latest = P.market.latest[itemID]
@@ -127,25 +135,32 @@ end
 
 -- Adds crafts one at a time while the next one still earns enough, the gold lasts and `fits` allows it.
 local function batch(P, recipe, limit, limitWhy, value, fits)
-  local crafts, basket, worth = 0, nil, 0
-  while crafts < limit do
-    local nextBasket = Deals.shop(P, needsFor(recipe, crafts + 1))
-    if not nextBasket then return crafts, basket, worth, "Not enough materials listed for more." end
-    local nextWorth = value(crafts + 1)
+  local crafts, basket, worth, size, stopped = 0, nil, 0, 0, nil
+  while size < limit do
+    size = size + 1
+    local nextBasket = Deals.shop(P, needsFor(recipe, size))
+    if not nextBasket then return crafts, basket, worth, stopped or "Not enough materials listed for more." end
+    local nextWorth = value(size)
     local added = nextBasket.cost - (basket and basket.cost or 0)
     local gain = nextWorth - worth - added
     if gain <= 0 then
-      return crafts, basket, worth, "The next one would cost more in materials than it brings in."
+      return crafts, basket, worth, stopped or "The next one would cost more in materials than it brings in."
     end
     if not Deals.pays(gain, added) then
-      return crafts, basket, worth, "The next one would earn less than " .. Deals.MIN_RETURN .. "% on its materials."
+      return crafts, basket, worth,
+        stopped or "The next one would earn less than " .. Deals.MIN_RETURN .. "% on its materials."
     end
     local cash = nextBasket.cost - nextBasket.ownedCost
-    if cash > P:cash() then return crafts, basket, worth, Deals.NO_GOLD end
-    if fits and not fits(crafts + 1, cash, nextBasket.paidCost) then return crafts, basket, worth, Deals.RISKY end
-    crafts, basket, worth = crafts + 1, nextBasket, nextWorth
+    if cash > P:cash() then return crafts, basket, worth, stopped or Deals.NO_GOLD end
+    if fits and not fits(size, cash, nextBasket.paidCost) then
+      stopped = stopped or Deals.blocked(P, cash)
+      -- With materials you paid for, a larger batch can average lower and fit again.
+      if nextBasket.paidCost == 0 or cash > P:room() then return crafts, basket, worth, stopped end
+    else
+      crafts, basket, worth, stopped = size, nextBasket, nextWorth, nil
+    end
   end
-  return crafts, basket, worth, limitWhy
+  return crafts, basket, worth, stopped or limitWhy
 end
 
 local function castSeconds(recipe)
@@ -304,7 +319,8 @@ function Deals.flip(P, itemID)
         break
       end
       if not P:fits(itemID, qty, cost, 0, true) then
-        limitWhy, whyNone = Deals.RISKY, TOO_RISKY
+        limitWhy = Deals.blocked(P, cost)
+        whyNone = limitWhy == Deals.RISKY and TOO_RISKY or limitWhy
         break
       end
       best = { gain = gain, qty = qty, cost = cost, unit = unit, maxUnit = tier[1] }

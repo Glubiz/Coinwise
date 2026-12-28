@@ -84,16 +84,16 @@ local function find(a, fields)
 end
 
 -- How many of a vendor's item, up to `most`, the gold and the limit on unsold goods allow, and why not all.
-local function affordable(a, itemID, price, most)
+local function affordable(a, itemID, each, most)
   local qty, why = most, nil
-  if price * qty > a.P:cash() then qty, why = math.floor(a.P:cash() / price), ns.Deals.NO_GOLD end
-  if qty < 1 or a.P:fits(itemID, qty, price * qty, 0, true) then return qty, why end
+  if each * qty > a.P:cash() then qty, why = math.floor(a.P:cash() / each), ns.Deals.NO_GOLD end
+  if qty < 1 or a.P:fits(itemID, qty, each * qty, 0, true) then return qty, why end
   local low, high = 0, qty - 1
   while low < high do
     local middle = math.ceil((low + high) / 2)
-    if a.P:fits(itemID, middle, price * middle, 0, true) then low = middle else high = middle - 1 end
+    if a.P:fits(itemID, middle, each * middle, 0, true) then low = middle else high = middle - 1 end
   end
-  return low, ns.Deals.RISKY
+  return low, ns.Deals.blocked(a.P, each * qty)
 end
 
 -- How this player can get the item at a profit, or nil.
@@ -167,15 +167,18 @@ local function chainBasket(a, recipe, crafts)
   for _, reagent in ipairs(recipe.reagents) do
     local itemID, qty = reagent[1], reagent[2] * crafts
     local sub = makeable(a, recipe, itemID)
-    local parts = {}
+    -- What you already hold is used, so only the rest is bought or made.
+    local held, parts = sub and math.min(qty, a.P:owned(itemID)) or 0, {}
+    local missing = qty - held
     if sub then
-      local subCrafts = math.ceil(qty / (sub.min or 1))
+      local subCrafts = math.ceil(missing / (sub.min or 1))
       for _, part in ipairs(sub.reagents) do parts[part[1]] = (parts[part[1]] or 0) + part[2] * subCrafts end
     end
-    local bought = ns.Deals.shop(a.P, { [itemID] = qty })
-    local crafted = sub and ns.Deals.shop(a.P, parts)
+    local bought = missing > 0 and ns.Deals.shop(a.P, { [itemID] = missing })
+    local crafted = sub and missing > 0 and ns.Deals.shop(a.P, parts)
     if crafted and (not bought or crafted.cost < bought.cost) then
       made[#made + 1] = itemID
+      need(itemID, held)
       for partID, partQty in pairs(parts) do need(partID, partQty) end
     else
       need(itemID, qty)
@@ -204,7 +207,7 @@ local function chain(a, recipe)
     if cash > a.P:cash() then
       short = ns.Deals.NO_GOLD
     elseif not a.P:fits(recipe.itemID, (crafts + 1) * yield, cash, basket.paidCost, true) then
-      short = ns.Deals.RISKY
+      short = ns.Deals.blocked(a.P, cash)
     end
     if short then break end
     crafts, cost, worth, made = crafts + 1, basket.cost, nextWorth, parts

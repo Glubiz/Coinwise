@@ -56,7 +56,7 @@ end
 h.DAY, h.NOW = 20000, 20000 * 86400
 
 local CORE = { "Core/Stats.lua", "Core/Format.lua", "Core/Ladder.lua", "Core/History.lua", "Core/Patterns.lua",
-  "Core/DB.lua", "Core/Pricing.lua", "Core/Deals.lua", "Core/Ranker.lua", "Core/Scout.lua" }
+  "Core/DB.lua", "Core/Holdings.lua", "Core/Pricing.lua", "Core/Deals.lua", "Core/Ranker.lua", "Core/Scout.lua" }
 
 -- A fresh ns with an empty market. put() lists an item and optionally gives it days of history.
 function h.world()

@@ -1802,3 +1802,57 @@ test("a tooltip goes away when its row scrolls to another item or empties", func
 end)
 
 for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end
+
+-- A flip costing 10g on an item your own sales vouch for, in the smallest window.
+local function bigDeal(ns, m, money)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  ns.App.db.items[1] = { name = LONG, vendor = 100, stack = 20, bind = 0, commodity = true }
+  market.latest[1] = { t = m.now, qty = 3010, tiers = { { 10000, 10 }, { 200000, 3000 } } }
+  for ago = 0, 6 do ns.History.record(market.history, 1, ns.App.day() - ago, 200000, 3010) end
+  market.sales[1] = { { t = m.now, count = 400, gross = 0 } }
+  market.lastScan = m.now
+  m.money = money
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  eq(auction().w, 760)
+end
+
+local LOSS = "If nothing sells, you lose up to"
+
+test("a plan taking over 25% of your gold says what can be lost, also while it waits for Confirm", function()
+  local ns, m = boot()
+  bigDeal(ns, m, 250000)
+  has(auction(), LOSS .. " 10g (40% of your gold).")
+  layout(auction(), "big purchase")
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 10000, 100000)
+  m.wait()
+  assert(button(auction(), "Confirm 10s$") or button(auction(), "Confirm "), "quote shown")
+  has(auction(), LOSS)
+  layout(auction(), "big purchase quoted")
+  eq(m.count("StartCommoditiesPurchase"), 1)
+end)
+
+test("a smaller purchase and a proven vendor sale warn of nothing", function()
+  local ns, m = boot()
+  bigDeal(ns, m, 400000)
+  has(auction(), "Buy 10 for")
+  eq(allText(auction()):find(LOSS, 1, true), nil)
+  ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  has(auction(), "Buy 10 for")
+  eq(allText(auction()):find(LOSS, 1, true), nil)
+end)
+
+test("half your gold in unsold goods is said on the panel and in What to buy", function()
+  local ns, m = boot()
+  ns.App.char().holdings[ns.App.marketKey()] = { [50] = { qty = 10, unit = 100000 } }
+  m.bags[50] = 10
+  bigDeal(ns, m, 250000)
+  local said = "Half your gold is in unsold goods. Sell some before buying more."
+  has(panel(), said)
+  has(auction(), said)
+  layout(panel(), "half panel")
+  layout(auction(), "half auction")
+end)

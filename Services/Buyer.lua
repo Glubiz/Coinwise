@@ -6,6 +6,8 @@ ns.Buyer = Buyer
 local EXPIRE_SECONDS = 30
 local NO_GOLD = "Your gold does not cover the total. Nothing was bought."
 local pending, calling = nil, false
+-- A purchase made in the game's own window, and the last total the server quoted.
+local native, quoted
 
 local function call(name, ...)
   calling = true
@@ -88,7 +90,17 @@ for _, name in ipairs({ "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase"
   hooksecurefunc(C_AuctionHouse, name, replaced)
 end
 
+hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
+  if calling then return end
+  local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest[itemID]
+  local low = latest and latest.tiers[1] and latest.tiers[1][1] or 0
+  -- Without a quote the cost is taken to be today's price, so the units are never free.
+  native = { itemID = itemID, qty = qty, total = quoted or low * qty }
+  quoted = nil
+end)
+
 ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
+  quoted = total
   if not pending or pending.confirming then return end
   if math.floor(total / pending.qty) ~= unit then return fail("That price was for another purchase. Try again.") end
   local itemID = pending.itemID
@@ -125,15 +137,17 @@ local function removeBought(itemID, qty)
 end
 
 ns.Events.on("COMMODITY_PURCHASE_SUCCEEDED", function()
-  if not pending or not pending.confirming then return end
-  local done = pending
-  pending = nil
+  local done = native
+  native = nil
+  if pending and pending.confirming then done, pending = pending, nil end
+  if not done then return end
   removeBought(done.itemID, done.qty)
   ns.Events.fire("BUY_DONE", done.itemID, done.qty, done.total)
   ns.Events.fire("DATA_CHANGED")
 end)
 
 ns.Events.on("COMMODITY_PURCHASE_FAILED", function()
+  native = nil
   if not pending or not pending.confirming then return end
   fail("The purchase did not go through. The price probably changed.")
 end)

@@ -4,7 +4,7 @@ local Mock = {}
 local SERVICES = { "Events", "Items", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
   "Merchant", "App" }
 local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session",
-  "Ranker", "Scout", "DB" }
+  "Ranker", "Scout", "DB", "Holdings" }
 
 local function install(m)
   local frames = {}
@@ -92,6 +92,9 @@ local function install(m)
     ConfirmCommoditiesPurchase = function(id, qty) call("ConfirmCommoditiesPurchase", id, qty) end,
     CancelCommoditiesPurchase = function() call("CancelCommoditiesPurchase") end,
     GetQuoteDurationRemaining = function() return m.quoteSeconds end,
+    PostItem = function() end,
+    PostCommodity = function() end,
+    GetOwnedAuctions = function() return m.auctions end,
   }
 
   _G.C_Container = {
@@ -101,6 +104,7 @@ local function install(m)
     PickupContainerItem = function(_, slot) m.cursor = not m.cursor and m.slots[slot] and m.slots[slot].itemID or nil end,
   }
   _G.PickupMerchantItem = function() m.cursor = nil end
+  _G.BuyMerchantItem = function() end
   _G.GetCursorInfo = function() if m.cursor then return "item", m.cursor end end
   _G.ERR_VENDOR_NOT_INTERESTED = "The merchant doesn't want that item."
   _G.GetNumBuybackItems = function() return #m.buyback end
@@ -115,6 +119,7 @@ local function install(m)
   _G.C_Spell = { GetSpellInfo = function(id) return m.spells[id] end }
 
   _G.C_Item = {
+    GetItemID = function(location) return location.itemID end,
     GetItemCount = function(id) return m.bags[id] or 0 end,
     GetItemInfo = function(id)
       local item = m.itemInfo[id]
@@ -178,7 +183,8 @@ local function install(m)
   _G.IsInInstance = function() return m.instance end
   _G.GetSubZoneText = function() return m.subzone end
 
-  _G.Enum = { UIMapType = { Zone = 3 }, TooltipDataLineType = { SellPrice = 11 } }
+  _G.Enum = { UIMapType = { Zone = 3 }, TooltipDataLineType = { SellPrice = 11 },
+    AuctionStatus = { Active = 0, Sold = 1 } }
   _G.C_Map = {
     GetBestMapForUnit = function() return m.mapID end,
     GetMapInfo = function(id) return { mapID = id, name = m.zones[id] } end,
@@ -197,9 +203,18 @@ local function install(m)
   _G.UiMapPoint = { CreateFromCoordinates = function(mapID, x, y) return { uiMapID = mapID, x = x, y = y } end }
 
   _G.GetInboxNumItems = function() return #m.inbox end
-  _G.GetInboxHeaderInfo = function(i) return nil, nil, nil, "", 0, 0, m.inbox[i].daysLeft end
+  _G.AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  _G.AUCTION_REMOVED_MAIL_SUBJECT = "Auction canceled: %s"
+  _G.GetInboxHeaderInfo = function(i)
+    return nil, nil, nil, m.inbox[i].subject or "", 0, 0, m.inbox[i].daysLeft
+  end
+  _G.GetInboxItem = function(i, slot)
+    local item = (m.inbox[i].items or {})[slot]
+    if item then return "x", item[1], nil, item[2] end
+  end
   _G.GetInboxInvoiceInfo = function(i)
     local mail = m.inbox[i]
+    if mail.items then return nil end
     return mail.kind or "seller", mail.name, mail.buyer, mail.bid, mail.bid, 10, 5, 0, 0, 0, mail.count or 1
   end
 
@@ -230,7 +245,7 @@ function Mock.boot(opts)
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
-    guildWindow = false, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
+    guildWindow = false, auctions = {}, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
   install(m)
   _G.CoinwiseDB = opts.saved
   _G.AuctionHouseFrame = nil
