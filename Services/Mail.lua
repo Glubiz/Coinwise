@@ -6,6 +6,9 @@ ns.Mail = Mail
 local MATCH_SECONDS, MAIL_SECONDS = 180, 30 * 86400
 -- A kept inbox list gives the same daysLeft when read again; past this long it is a newer mail.
 local SAME_LIST_SECONDS = 5400
+local EMPTY_SECONDS = 5
+-- Counts mailbox visits; waiting is the visit an empty inbox is being rechecked in.
+local visit, waiting = 0, nil
 
 -- The client's subject formats, such as "Auction expired: %s", turned into patterns.
 local function subjectOf(format)
@@ -114,6 +117,30 @@ local function remember(seen, mail)
   return entry
 end
 
+-- Only this character's mails can be judged from this inbox.
+local function markGone(seen, claimed)
+  local mine = UnitName("player") .. "|"
+  for key, entries in pairs(seen) do
+    for _, entry in ipairs(entries) do
+      if key:sub(1, #mine) == mine and entry.total and not claimed[entry] then entry.gone = true end
+    end
+  end
+end
+
+-- An inbox not loaded yet reads as empty too, so an empty one is believed only when it stays so.
+local function recheckEmpty()
+  if waiting == visit then return end
+  waiting = visit
+  local asked = visit
+  C_Timer.After(EMPTY_SECONDS, function()
+    waiting = nil
+    local shown, total = GetInboxNumItems()
+    if asked ~= visit or (total or shown) > 0 then return end
+    markGone(ns.DB.market(ns.App.db, ns.App.marketKey(true)).seenMail, {})
+    ns.Events.fire("INBOX_READ", {}, true)
+  end)
+end
+
 local function read()
   local now = time()
   local market = ns.DB.market(ns.App.db, ns.App.marketKey(true))
@@ -129,7 +156,8 @@ local function read()
 
   -- What the inbox still holds. With all of it listed, a returned mail that is missing has been collected.
   local shown, total = GetInboxNumItems()
-  local whole = (total or shown) <= shown
+  local empty = (total or shown) == 0
+  local whole = not empty and (total or shown) <= shown
   local attached = {}
   for i = 1, shown do
     for _, item in ipairs(attachments(i)) do attached[item.itemID] = (attached[item.itemID] or 0) + item.count end
@@ -156,13 +184,11 @@ local function read()
       end
     end
   end
-  for _, entries in pairs(market.seenMail) do
-    for _, entry in ipairs(entries) do
-      if whole and entry.total and not claimed[entry] then entry.gone = true end
-    end
-  end
+  if whole then markGone(market.seenMail, claimed) end
+  if empty then recheckEmpty() end
   ns.Events.fire("INBOX_READ", attached, whole)
   if added then ns.Events.fire("DATA_CHANGED") end
 end
 
 ns.Events.on("MAIL_INBOX_UPDATE", read)
+ns.Events.on("MAIL_CLOSED", function() visit = visit + 1 end)

@@ -200,9 +200,8 @@ function Holdings.sale(markets, records, itemID, qty, proceeds, now)
       paid, cost = paid + more, cost + take(other[itemID], more)
     end
   end
-  local more, lost = takeAway(markets, itemID, qty - paid, now)
-  paid, cost = paid + more, cost + lost
-  add(entry, "soldCost", cost)
+  local _, lost = takeAway(markets, itemID, qty - paid, now)
+  add(entry, "soldCost", cost + lost)
   add(entry, "sold", qty)
   add(entry, "proceeds", proceeds)
 end
