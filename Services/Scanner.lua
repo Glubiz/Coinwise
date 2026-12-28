@@ -5,13 +5,13 @@ ns.Scanner = Scanner
 
 local COOLDOWN, ANSWER_SECONDS, TRIES = 900, 75, 3
 local BUDGET_MS, SETTLE_SECONDS, TIERS = 7, 1, 6
-local CHECK_ANSWER_SECONDS = 15
+local CHECK_ANSWER_SECONDS, CHECK_ITEM_SECONDS = 15, 90
 
 local frame = CreateFrame("Frame")
 local open, scan, lastList = false, nil, nil
 local lastSent, lastDone = 0, 0
 local wanted = {}
--- The price check in progress: {ids, i, sent, more, deadline}.
+-- The price check in progress: {ids, i, sent, more, deadline, limit}.
 local checker, checking = CreateFrame("Frame"), nil
 
 local function addTier(tiers, unit, qty)
@@ -187,13 +187,13 @@ local function nextCheck()
     Scanner.cancelCheck()
     return ns.Events.fire("CHECK_DONE")
   end
-  checking.deadline = GetTime() + CHECK_ANSWER_SECONDS
+  checking.deadline, checking.limit = GetTime() + CHECK_ANSWER_SECONDS, GetTime() + CHECK_ITEM_SECONDS
   ns.Events.fire("CHECK_PROGRESS", checking.i, #checking.ids)
 end
 
 local function updateCheck()
   if scan then return failCheck("A scan started, so the check stopped.") end
-  if GetTime() > checking.deadline then
+  if GetTime() > math.min(checking.deadline, checking.limit) then
     return failCheck(checking.sent and "The auction house did not send all the prices. Check again."
       or "The auction house is busy. Check again.")
   end
@@ -239,7 +239,7 @@ local function searched(itemID)
     wanted[itemID] = nil
   end
   -- Part of a list never replaces a whole one that still allows a purchase.
-  if not full and not current and before and before.checked and time() - before.checked <= ns.Deals.CHECK_SECONDS then
+  if not full and not current and ns.Deals.fresh(before, time()) then
     return
   end
   if not full and before then

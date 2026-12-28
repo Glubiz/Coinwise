@@ -424,34 +424,39 @@ function Deals.vendorFlip(P, itemID)
 end
 
 -- What must be priced before buying for a play: what it buys, and what it sells at auction.
-function Deals.checks(play)
+function Deals.checks(planned)
   local ids, seen = {}, {}
   local function add(itemID)
     if not seen[itemID] then ids[#ids + 1] = itemID end
     seen[itemID] = true
   end
-  for _, buy in ipairs(play.buys) do add(buy.itemID) end
-  if play.confidence ~= "vendor" and play.confidence ~= "listing" then add(play.itemID) end
+  for _, buy in ipairs(planned.buys) do add(buy.itemID) end
+  if planned.confidence ~= "vendor" and planned.confidence ~= "listing" then add(planned.itemID) end
   return ids
 end
 
+-- A check from ahead of the clock is no check.
+function Deals.fresh(latest, now)
+  if not latest or not latest.checked then return false end
+  return latest.checked <= now and now - latest.checked <= Deals.CHECK_SECONDS
+end
+
 -- The ones without a recent price of their own.
-function Deals.stale(P, play)
+function Deals.stale(P, planned)
   local ids = {}
-  for _, itemID in ipairs(Deals.checks(play)) do
-    local latest = P.market.latest[itemID]
-    if not latest or not latest.checked or P.now - latest.checked > Deals.CHECK_SECONDS then ids[#ids + 1] = itemID end
+  for _, itemID in ipairs(Deals.checks(planned)) do
+    if not Deals.fresh(P.market.latest[itemID], P.now) then ids[#ids + 1] = itemID end
   end
   return ids
 end
 
 -- Why a play is gone after its prices were checked.
-function Deals.gone(P, play)
-  for _, itemID in ipairs(Deals.checks(play)) do
+function Deals.gone(P, planned)
+  for _, itemID in ipairs(Deals.checks(planned)) do
     if not P:low(itemID) then return P:name(itemID) .. " is not listed now, so this no longer pays." end
   end
   local why
-  if play.kind == "flip" then why = select(2, Deals.flip(P, play.itemID)) end
-  if play.kind == "vendorflip" then why = select(2, Deals.vendorFlip(P, play.itemID)) end
+  if planned.kind == "flip" then why = select(2, Deals.flip(P, planned.itemID)) end
+  if planned.kind == "vendorflip" then why = select(2, Deals.vendorFlip(P, planned.itemID)) end
   return why or "At the new prices this no longer pays within your limits."
 end

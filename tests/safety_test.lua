@@ -147,6 +147,26 @@ test("resale pauses when the depth cannot be told", function()
   eq({ w.ns.Deals.flip(w.P, 1) }, { nil, "The price has moved a lot. Waiting for new data." })
 end)
 
+test("price steps reaching the usual price show the bulk is there, past what is kept", function()
+  -- 100 listed, so 25 units deep; the kept steps stop at 15 units.
+  local w = ladder({ { 500, 10 }, { 1000, 5 } })
+  w.market.latest[1].qty = 100
+  eq(w.P:resalePaused(1), false)
+  w.market.latest[1].tiers = { { 500, 10 }, { 600, 5 } }
+  eq(w.P:resalePaused(1), true)
+end)
+
+test("a time ahead of the clock is stale, for checks and vendor proofs", function()
+  local w = vendorWorld()
+  local craft = { buys = { { itemID = 2 } }, itemID = 2, confidence = "some" }
+  w.market.latest[2] = { checked = h.NOW + 1 }
+  eq(w.ns.Deals.stale(w.P, craft), { 2 })
+  w.market.latest[2] = { checked = h.NOW }
+  eq(w.ns.Deals.stale(w.P, craft), {})
+  w.db.vendorSold[1].t = h.NOW + 1
+  eq({ w.P:vendorProven(1), play(w).test }, { false, true })
+end)
+
 local function house()
   local ns, m = Mock.boot()
   m.fire("AUCTION_HOUSE_SHOW")
@@ -214,6 +234,21 @@ test("a throttled or unanswered search fails the check", function()
   eq(said[#said],
     { "CHECK_FAILED", "The auction house did not send all the prices. Check again. Nothing was bought." })
   eq(latest(1), nil)
+end)
+
+test("partial answers cannot keep a check of one item going past 90 seconds", function()
+  local ns, m, said, latest, sent = house()
+  m.fullSearch = false
+  ns.Scanner.check({ 1 })
+  sent(1)
+  local seconds = 0
+  while said[#said][1] ~= "CHECK_FAILED" and seconds < 200 do
+    m.fire("COMMODITY_SEARCH_RESULTS_ADDED", 1)
+    m.update(10)
+    seconds = seconds + 10
+  end
+  eq({ seconds <= 100, seconds >= 80, latest(1).checked }, { true, true })
+  eq(said[#said][2], "The auction house did not send all the prices. Check again. Nothing was bought.")
 end)
 
 test("closing the auction house or scanning stops a check", function()

@@ -121,7 +121,7 @@ end
 function Pricing:vendorStale(id)
   if (self.seen[id] or 0) <= 0 then return nil end
   local sale, item = self.proofs[id], self.items[id]
-  if not sale then return "You sold this to a vendor before, on an unknown day. Sell one again first." end
+  if not sale or self.now < sale.t then return "You sold this to a vendor before, on an unknown day. Sell one again first." end
   local age = self.now - sale.t
   if age > PROOF_SECONDS then
     return "You last sold this to a vendor " .. math.floor(age / 86400) .. " days ago. Sell one again first."
@@ -188,7 +188,9 @@ function Pricing:resalePaused(id)
   if latest.tiers[1][1] >= lowest then return false end
   local depth = fallDepth(self.market, id, self.day)
   local deep = depth and unitPrice(latest.tiers, depth)
-  return not deep or deep < lowest
+  if deep then return deep < lowest end
+  -- Not all steps are kept: enough listed, with a kept step at the usual price, leaves the bulk there.
+  return not depth or latest.qty < depth or latest.tiers[#latest.tiers][1] < lowest
 end
 
 function Pricing:vendorRefused(id)
