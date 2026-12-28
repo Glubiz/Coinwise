@@ -113,7 +113,7 @@ local function build()
   list = Theme.list(window, left, ROW_HEIGHT, DUNGEONS, buildRow, fillRow)
   w.start = Theme.button(window, left, 42, "accent", "Start", ns.DungeonRuns.start)
   w.foot = Theme.text(window, 15, "secondary", left, true)
-  w.foot:SetText("Only loot you received is counted. Repairs are subtracted.")
+  w.foot:SetText("Unsold loot is an estimate. Only what you received counts. Repairs are subtracted.")
   w.empty = Theme.text(window, 18, "secondary", WIDTH - 2 * PAD, true)
 
   detail = CreateFrame("Frame", nil, window)
@@ -165,14 +165,11 @@ local function notes(item)
   if item.sold > 0 then parts[1] = "Already sold: " .. gold(item.sold) .. " a run." end
   if item.boe > 0 then
     parts[#parts + 1] = "BoE items: " .. tenth(math.max(0.1, item.boe)) .. " a run" ..
-      (item.boeValue > 0 and ", " .. gold(item.boeValue) .. " of the gold." or ", none sold yet.")
+      (item.boeValue > 0 and ", " .. gold(item.boeValue) .. " of the gold." or ", no price.")
   end
   if item.count[4] > 0 then parts[#parts + 1] = "Without epics: " .. gold(item.gold - item.value[4]) .. " a run." end
   if item.unpriced > 0 then
     parts[#parts + 1] = "Items without a price: " .. tenth(math.max(0.1, item.unpriced)) .. " a run."
-  end
-  if item.listed > 0 then
-    parts[#parts + 1] = "Vendor value the game lists, not confirmed: " .. gold(item.listed) .. "."
   end
   if item.missing then
     parts[#parts + 1] = count(item.missing, "unfinished run is", "unfinished runs are") .. " not included."

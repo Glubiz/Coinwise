@@ -26,7 +26,7 @@ local ignoreUntil = 0
 -- Until when materials come from the player's own disenchanting; its loot window can stay open for long.
 local dustUntil, disenchanted = 0, false
 local repairCost, fellAt, spent, spentAt = nil, nil, 0, 0
-local removed, freezeAll
+local removed
 
 local function secret(value)
   return ns.Events.secret(value)
@@ -45,7 +45,6 @@ end
 
 local function finish(run)
   local runs = store().runs
-  Runs.freeze(ns.App.pricing(), run)
   if Runs.close(run, time()) then return end
   for i, other in ipairs(runs) do
     if other == run then return table.remove(runs, i) end
@@ -296,7 +295,6 @@ end
 local function received(run, itemID, qty, link, name)
   local item = ns.Items.get(itemID)
   Runs.loot(run, itemID, qty, C_Item.GetItemQualityByID(link or itemID), time())
-  Runs.freeze(ns.App.pricing(), run, itemID)
   if name and not (item and (item.name == name or item.stack ~= 1)) then
     run.names = run.names or {}
     run.names[name] = itemID
@@ -414,7 +412,8 @@ end)
 ns.Events.on("PLAYER_MONEY", function()
   local now = readMoney()
   local delta = now and money and now - money or 0
-  money = now
+  -- An unreadable purse keeps the last value, except at a counter, whose money could not be told apart later.
+  if now or ns.LootTracker.atCounter() then money = now end
   if delta < 0 and repairCost then
     if GetTime() - spentAt > SOON then spent = 0 end
     spent, spentAt = spent - delta, GetTime()
@@ -460,7 +459,6 @@ ns.Events.on("PLAYER_ENTERING_WORLD", function(isLogin, isReload)
   if isLogin or isReload then
     ignoreUntil, money = GetTime() + LOADING_SECONDS, readMoney()
     if isLogin then store().stay = nil end
-    freezeAll()
   end
   follow()
 end)
@@ -476,14 +474,6 @@ local function allRuns()
   local lists = {}
   for i, char in ipairs(characters(true)) do lists[i] = char.runs end
   return lists
-end
-
--- Runs saved while a vendor price was proven keep it.
-freezeAll = function(itemID)
-  local P = ns.App.pricing()
-  for _, runs in ipairs(allRuns()) do
-    for _, run in ipairs(runs) do Runs.freeze(P, run, itemID) end
-  end
 end
 
 -- qty units went for `proceeds`, and `bought` of them were bought, so no run dropped those.
@@ -509,7 +499,6 @@ function Tracker.vendored(itemID, qty, bought, proceeds)
   all.vendor = all.vendor or {}
   table.insert(all.vendor, { id = itemID, n = qty, unit = proceeds / qty, credits = credit(itemID, qty, bought, proceeds) })
   if #all.vendor > BUYBACK then table.remove(all.vendor, 1) end
-  freezeAll(itemID)
   changed()
 end
 

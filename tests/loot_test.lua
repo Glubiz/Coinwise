@@ -192,3 +192,16 @@ test("two slots of one item are not counted again after one is taken", function(
   eq(ns.LootTracker.session.items, { [10] = 5 })
   eq(ns.App.db.observed[100].loot, { [10] = 5 })
 end)
+
+test("a counter whose CLOSED never came does not keep farm coins out after a zone change", function()
+  for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA" }) do
+    local ns, m = mock.boot()
+    ns.LootTracker.start(farm)
+    m.fire("MAIL_SHOW")
+    m.fire(event, false, false)
+    m.advance(5)
+    loot(m, { { coin = true, sources = { creature(100), 40 } } }, true)
+    money(m, 40)
+    eq(ns.LootTracker.session.coin, 40, event)
+  end
+end)

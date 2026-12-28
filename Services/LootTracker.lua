@@ -8,6 +8,8 @@ local money, lootClosedAt = nil, nil
 local lootOpen, atCounter, counterClosedAt = false, {}, nil
 -- Money and goods of a trade or a counter can arrive just after it closed.
 local COUNTER_GRACE = 2
+-- Counters dropped without their CLOSED, for the dungeon log.
+local stale = {}
 -- Source GUIDs stay in memory only: they are obfuscated per session.
 -- seen[corpse][item] is how many were counted but not yet taken, so a reopened window adds nothing and skinning does.
 local seen, seenNodes, slotted = {}, {}, {}
@@ -23,6 +25,12 @@ function Tracker.sourceID(guid)
   if not guid or secret(guid) then return nil end
   local kind, id = guid:match("^(%a+)%-[^-]*%-[^-]*%-[^-]*%-[^-]*%-(%d+)%-")
   return kind, tonumber(id)
+end
+
+-- The client does not always send CLOSED, and no counter stays open through a loading screen, a new zone or looting.
+local function closeCounters()
+  for counter in pairs(atCounter) do stale[counter] = true end
+  atCounter = {}
 end
 
 local function changed()
@@ -191,6 +199,7 @@ local function readLoot()
 end
 
 ns.Events.on("LOOT_READY", function()
+  closeCounters()
   lootOpen = true
   readLoot()
 end)
@@ -241,6 +250,17 @@ end)
 for _, counter in ipairs({ "MERCHANT", "MAIL", "TRADE", "AUCTION_HOUSE" }) do
   ns.Events.on(counter .. "_SHOW", function() atCounter[counter] = true end)
   ns.Events.on(counter .. "_CLOSED", function() atCounter[counter], counterClosedAt = nil, GetTime() end)
+end
+
+ns.Events.on("PLAYER_ENTERING_WORLD", closeCounters)
+ns.Events.on("ZONE_CHANGED_NEW_AREA", closeCounters)
+
+-- The counters open now, and those that never closed.
+function Tracker.openCounters()
+  local names = {}
+  for counter in pairs(stale) do names[counter] = true end
+  for counter in pairs(atCounter) do names[counter] = true end
+  return unpack(ns.Stats.sortedKeys(names))
 end
 
 ns.Events.on("PLAYER_LOGOUT", Tracker.stop)

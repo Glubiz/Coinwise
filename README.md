@@ -69,9 +69,11 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 
 - Dungeon gold per hour needs 3 finished runs, uses the last 30 days and assumes at most 5 entries an hour. Repairs
   are shared by the runs since the last one, so they are approximate.
-- Gear from dungeons has no price until it sells, to a vendor or at auction. What was really paid then stays with the
-  oldest run that dropped it. If you also farm or craft the same item, Coinwise cannot tell those units apart. What the game says a vendor pays is shown apart and not counted.
-- What you get from disenchanting in a dungeon is not counted; the item you disenchanted stays without a price.
+- Unsold dungeon loot is an estimate: the higher of what the game lists a vendor pays, even unconfirmed, and the auction
+  price after the cut (the lower of the latest and the usual one). Bound and quest items count at the vendor price only.
+  This only shows what a run brought; nothing is bought or suggested on it. What was really paid replaces the estimate,
+  on the oldest run that dropped the item. If you also farm or craft it, Coinwise cannot tell those units apart.
+- What you get from disenchanting in a dungeon is not counted; the item you disenchanted keeps its estimate.
 - When a group leader resets the dungeon, your client may not say so. Within 10 minutes the old run then goes on unless
   you pressed **Complete** or **Left early**.
 

@@ -2480,7 +2480,8 @@ end
 
 local function gear(m)
   for i = 0, 3 do
-    m.itemInfo[900 + i] = { name = "Gear " .. 900 + i, stack = 1, vendor = 1234567, bind = 2 }
+    -- The epic has neither a vendor nor an auction price.
+    m.itemInfo[900 + i] = { name = "Gear " .. 900 + i, stack = 1, vendor = i < 3 and 1234567 or 0, bind = 2 }
     m.quality[900 + i] = 1 + i
   end
 end
@@ -2494,9 +2495,10 @@ test("the dungeon bar comes by itself, with buttons for each state", function()
   m.money = m.money + 98765432
   m.fire("PLAYER_MONEY")
   lootLine(m, 900, "Gear 900")
+  lootLine(m, 903, "Gear 903")
   m.advance(5000)
   m.wait(1)
-  has(bar(), "Looted 9876g")
+  has(bar(), "About 9999g")
   has(bar(), "1 item without a price")
   layout(bar(), "bar")
   click(bar(), "Complete")
@@ -2605,8 +2607,8 @@ test("the Dungeon runs window: figures, wings, change, remove and undo", functio
   ns.DungeonView.toggle()
   m.wait()
   for _, text in ipairs({ "Scarlet Monastery, High Inquisitor Whitemane", "5 finished runs in 30 days", "12345g",
-    "Too few runs", "None finished", "No price", "Repairs, about", "Without epics", "Items without a price: 4.0 a run.",
-    "Vendor value the game lists, not confirmed: 493g", "BoE items: 3.0 a run, none sold yet.", "5 players, epic BoE",
+    "Too few runs", "None finished", "No price", "Repairs, about", "Without epics", "Items without a price: 1.0 a run.",
+    "Unsold loot is an estimate.", "BoE items: 3.0 a run, 246g", "5 players, epic BoE",
     "solo" }) do
     has(dungeons(), text)
   end

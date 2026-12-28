@@ -64,7 +64,7 @@ function Bar.draw()
   if live then
     local ending = state == "done" and "Done, " or state == "early" and "Left, " or ""
     w.name:SetText((live.run.name or "Dungeon") .. ", run " .. live.number)
-    w.looted:SetText(ending .. ns.Format.duration(live.seconds) .. ". Looted " .. Theme.shortMoney(live.looted))
+    w.looted:SetText(ending .. ns.Format.duration(live.seconds) .. ". About " .. Theme.shortMoney(live.looted))
   else
     w.name:SetText("No run going")
     w.looted:SetText("Start one here.")

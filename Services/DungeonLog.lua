@@ -260,6 +260,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     local started, hidden = follow()
     note(event, ...)
     note("GetInstanceInfo", GetInstanceInfo())
+    note("COUNTERS_OPEN", ns.LootTracker.openCounters())
     if not started then return end
     if hidden then note("SECRET_INSTANCE_TYPE") end
     bossList(started, started.id)

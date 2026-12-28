@@ -433,7 +433,7 @@ test("best gold per hour first, too few runs last", function()
   eq(order, { "Dungeon 2", "Dungeon 1", "Dungeon 3" })
 end)
 
-test("gear is counted by quality without a price; the listed vendor value stays outside", function()
+test("gear is counted by quality and valued at what a vendor lists", function()
   local ns, m = mock.boot()
   item(m, 20, { stack = 1, quality = 2, bind = 2, vendor = 500 })
   item(m, 21, { stack = 1, quality = 3, bind = 1, vendor = 700 })
@@ -450,7 +450,7 @@ test("gear is counted by quality without a price; the listed vendor value stays 
   world(m)
   local d = dungeon(ns)
   eq(d.count, { [2] = 2, [3] = 1, [4] = 1 })
-  eq({ d.gold, d.value.other, d.unpriced, d.listed, d.boe, d.boeValue }, { 200, 200, 4, 2600, 3, 0 })
+  eq({ d.gold, d.value.other, d.unpriced, d.boe, d.boeValue }, { 2800, 200, 0, 3, 1900 })
 end)
 
 test("a sold BoE counts what the mail paid, in the oldest run, also under its full name", function()
@@ -471,7 +471,7 @@ test("a sold BoE counts what the mail paid, in the oldest run, also under its fu
   m.fire("MAIL_INBOX_UPDATE")
   eq({ runs(ns)[1].items[20].got, runs(ns)[1].items[20].sold, runs(ns)[2].items[20].got }, { 29995, 1 })
   local d = dungeon(ns)
-  eq({ d.value[2], d.boeValue, d.listed }, { 14998, 14998, 350 })
+  eq({ d.value[2], d.boeValue }, { 15248, 15248 })
   ns.Events.fire("AUCTION_SOLD", 21, 1, 5000, 5000)
   eq(runs(ns)[1].items[21].got, nil, "soulbound")
 end)
@@ -614,7 +614,7 @@ test("what a vendor paid is fixed on the oldest run that dropped it and does not
   eq({ runs(ns)[1].items[30].got, runs(ns)[2].items[30].got, last(ns).items[31].got }, { 450, nil, 28 })
   m.advance(9 * 86400)
   local d = dungeon(ns)
-  -- The other one keeps the value that was proven for it, though the proof is over.
+  -- The other one counts what the game lists, no more than was paid.
   eq({ d.value[2], d.sold, d.gold, d.unpriced }, { 450, 225, 450, 0 })
 end)
 
@@ -682,40 +682,21 @@ test("materials keep their auction value until sold, then count what the mail pa
   ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = { t = m.now, qty = 100, tiers = { { 1000, 100 } } }
   dropped(ns, m, 4)
   local before = dungeon(ns).gold
-  local each = ns.Farms.value(ns.App.pricing(), 30)
+  local each = 950
   eq(before, 4 * each)
   ns.Events.fire("AUCTION_SOLD", 30, 2, 1700, 1800)
   eq({ dungeon(ns).gold, dungeon(ns).sold }, { 1700 + 2 * each, 1700 })
 end)
 
-test("a proven value is frozen: neither its age nor a reload shrinks an old run, a lower price does", function()
-  local ns, m = mock.boot()
-  item(m, 30, { vendor = 40 })
-  ns.App.db.vendorSeen[30], ns.App.db.vendorSold[30] = 40, { t = m.now, claim = 40 }
-  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = { t = m.now, qty = 100, tiers = { { 1000, 100 } } }
-  dropped(ns, m, 5)
-  local gold = dungeon(ns).gold
-  m.advance(8 * 86400)
-  eq(ns.App.pricing():vendorProven(30), false)
-  eq({ dungeon(ns).gold, gold > 0 }, { gold, true })
-  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[30] = nil
-  eq(dungeon(ns).gold, 200)
-  ns.App.db.items[30].vendor = 30
-  eq(dungeon(ns).gold, 150)
-  ns.App.db.vendorSeen[30] = 0
-  eq(dungeon(ns).gold, 0)
-end)
-
-test("runs saved before values were frozen get theirs at login", function()
+test("a run saved with a kept vendor price loads and follows today's price", function()
   local ns, m = mock.boot()
   item(m, 30, { vendor = 40 })
   dropped(ns, m, 5)
-  ns.App.db.vendorSeen[30], ns.App.db.vendorSold[30] = 40, { t = m.now, claim = 40 }
+  runs(ns)[1].items[30].vendor = 99
   local ns2, m2 = mock.boot({ saved = ns.App.db })
   m2.itemInfo, m2.now = m.itemInfo, m.now
   m2.fire("PLAYER_ENTERING_WORLD", true, false)
-  m2.advance(8 * 86400)
-  eq(dungeon(ns2).gold, 200)
+  eq({ #runs(ns2), dungeon(ns2).gold }, { 1, 200 })
 end)
 
 test("dying at the last boss keeps the finished run open for its loot", function()
@@ -1153,4 +1134,184 @@ test("damaged runs are dropped at login, together with a damaged pin and kept it
   ns = mock.boot({ saved = db })
   eq({ runs(ns)[1].key, ns.App.char().dungeons.vendor, #runs(ns) }, { nil, nil, 2 })
   eq(ns.App.db.dungeonBosses, {})
+end)
+
+local function hiddenMoney(m, delta)
+  local plain = m.money + delta
+  m.money = HIDDEN
+  m.fire("PLAYER_MONEY")
+  m.money = plain
+end
+
+test("coins gained while the purse was unreadable count at the next readable value", function()
+  local ns, m = inside()
+  money(m, 100)
+  hiddenMoney(m, 30)
+  money(m, 5)
+  eq(last(ns).coin, 135)
+end)
+
+test("counter money while the purse is unreadable is never counted", function()
+  local ns, m = inside()
+  money(m, 100)
+  m.fire("MERCHANT_SHOW")
+  hiddenMoney(m, 5000)
+  m.fire("MERCHANT_CLOSED")
+  m.advance(5)
+  money(m, 7)
+  money(m, 3)
+  eq(last(ns).coin, 103, "the first readable value only sets the baseline")
+end)
+
+test("unsold loot counts the higher of its vendor price and its auction price after the cut", function()
+  local ns, m = mock.boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  -- Gear with one listing: the auction wins for 40, the vendor for 41.
+  item(m, 40, { stack = 1, quality = 2, bind = 2, vendor = 500 })
+  item(m, 41, { stack = 1, quality = 3, bind = 2, vendor = 5000 })
+  market.latest[40] = { t = m.now, qty = 1, tiers = { { 2000, 1 } } }
+  market.latest[41] = { t = m.now, qty = 1, tiers = { { 2000, 1 } } }
+  mines(m)
+  get(m, 40)
+  get(m, 41)
+  local live = ns.DungeonRuns.live()
+  eq({ live.looted, live.unpriced }, { 1900 + 5000, 0 })
+end)
+
+-- A run that holds one of item 50, listed now at `latest` and usually at `usual`.
+local function worthOf(spec, latest, usual, prepare)
+  local ns, m = mock.boot()
+  item(m, 50, spec)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  if latest then market.latest[50] = { t = m.now, qty = 1, tiers = { { latest, 1 } } } end
+  if usual then ns.History.record(market.history, 50, ns.App.day(), usual, 1) end
+  if prepare then prepare(ns, m, market) end
+  mines(m)
+  get(m, 50)
+  local live = ns.DungeonRuns.live()
+  return { live.looted, live.unpriced }, ns, m
+end
+
+test("the lower of the latest and the usual auction price counts, capped by your own sales", function()
+  local gear = { stack = 1, quality = 2, vendor = 0 }
+  eq(worthOf(gear, 1000000, 1000), { 950, 0 })
+  eq(worthOf(gear, 1000, 2000), { 950, 0 })
+  eq(worthOf(gear, nil, 2000), { 1900, 0 })
+  eq(worthOf(gear, 2000, 2000, function(ns, m)
+    ns.DB.market(ns.App.db, ns.App.marketKey(true)).cheap = { [50] = { t = m.now, unit = 1000 } }
+  end), { 950, 0 })
+end)
+
+test("bound loot has no auction price, and refused or unsellable loot no vendor price", function()
+  eq(worthOf({ bind = 1, vendor = 40 }, 1000), { 40, 0 })
+  eq(worthOf({ bind = 4, vendor = 0 }, 1000), { 0, 1 })
+  eq(worthOf({ vendor = 40 }, nil, nil, function(ns) ns.App.db.vendorSeen[50] = 0 end), { 0, 1 })
+  eq(worthOf({ vendor = 40 }, nil, nil, function(ns) rawset(ns.Items.unpriced, 50, true) end), { 0, 1 })
+  eq(worthOf({ vendor = 0 }), { 0, 1 })
+end)
+
+test("a listed vendor price nobody has paid values a run but gives no purchase plan", function()
+  local worth, ns = worthOf({ vendor = 5000 }, nil, nil, function(_, m, market)
+    market.latest[50] = { t = m.now, qty = 50, tiers = { { 100, 50 } } }
+  end)
+  local P = ns.App.pricing()
+  eq({ worth[1], P:vendorFloor(50), ns.Farms.value(P, 50) }, { 5000, 0, 0 })
+  local plan = ns.Deals.vendorFlip(P, 50)
+  eq({ plan.test, plan.qty }, { true, 1 }, "only the one-unit price test")
+end)
+
+test("a counter whose CLOSED never came does not keep a dungeon's coins out", function()
+  for _, counter in ipairs({ "MERCHANT", "MAIL", "TRADE", "AUCTION_HOUSE" }) do
+    local ns, m = mock.boot()
+    world(m)
+    m.fire(counter .. "_SHOW")
+    m.advance(60)
+    mines(m)
+    money(m, 1735)
+    money(m, 40)
+    eq(last(ns).coin, 1775, counter)
+    m.fire("TRADE_SHOW")
+    money(m, 500)
+    m.fire("TRADE_CLOSED")
+    m.advance(5)
+    m.fire("MERCHANT_SHOW")
+    money(m, 900)
+    m.fire("MERCHANT_CLOSED")
+    eq(last(ns).coin, 1775, "trades and merchants inside stay out")
+    m.fire("MAIL_SHOW")
+    m.fire("ZONE_CHANGED_NEW_AREA")
+    m.advance(5)
+    money(m, 5)
+    eq(last(ns).coin, 1780, "a zone change too")
+  end
+end)
+
+test("a stuck counter does not keep loot out of the bag count", function()
+  local ns, m = mock.boot()
+  item(m, 10)
+  m.worn[2] = 5
+  world(m)
+  m.fire("MAIL_SHOW")
+  mines(m)
+  m.fire("CHAT_MSG_LOOT", HIDDEN, HIDDEN)
+  m.slots = { { itemID = 10, stackCount = 2 } }
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(last(ns).items[10] and last(ns).items[10].n, 2)
+end)
+
+test("the log names the counters left open on the way in", function()
+  local ns, m = mock.boot()
+  local create = _G.CreateFrame
+  _G.CreateFrame = function()
+    local frame = create()
+    function frame:UnregisterAllEvents() self.events = {} end
+    return frame
+  end
+  assert(loadfile("Services/DungeonLog.lua"))("Coinwise", ns)
+  _G.CreateFrame = create
+  m.fire("TRADE_SHOW")
+  m.fire("MAIL_SHOW")
+  mines(m)
+  local names = {}
+  for _, entry in ipairs(ns.App.db.dungeonLog.runs[1].entries) do
+    if entry.e == "COUNTERS_OPEN" then
+      for _, arg in ipairs(entry.a) do names[#names + 1] = arg.v end
+    end
+  end
+  eq(names, { "MAIL", "TRADE" })
+end)
+
+test("a won group roll counts once, stacks of coloured links parse, and what has no price says so", function()
+  local ns, m = inside()
+  _G.LOOT_ITEM_SELF_MULTIPLE = "You receive loot: %sx%d"
+  item(m, 14047, { vendor = 400 })
+  item(m, 274964, { vendor = 0 })
+  local cloth = "|cnIQ1:|Hitem:14047::::::::60:1484:::::::::|h[Runecloth]|h|r"
+  m.fire("LOOT_ITEM_ROLL_WON", cloth, 4)
+  m.fire("CHAT_MSG_LOOT", "You receive loot: " .. cloth .. "x4", "Tester")
+  m.slots = { { itemID = 14047, stackCount = 4 } }
+  m.fire("BAG_UPDATE_DELAYED")
+  get(m, 274964)
+  eq({ last(ns).items[14047].n, last(ns).items[274964].n }, { 4, 1 })
+  local live = ns.DungeonRuns.live()
+  eq({ live.looted, live.unpriced }, { 1600, 1 })
+end)
+
+test("opening a corpse drops a counter whose CLOSED never came inside the dungeon", function()
+  local ns, m = inside()
+  m.fire("TRADE_SHOW")
+  m.fire("LOOT_READY", false)
+  m.fire("LOOT_CLOSED")
+  money(m, 1735)
+  eq(last(ns).coin, 1735)
+end)
+
+test("a vendor visit inside a dungeon without looting stays out", function()
+  local ns, m = inside()
+  m.fire("LOOT_READY", false)
+  m.fire("LOOT_CLOSED")
+  m.fire("MERCHANT_SHOW")
+  money(m, 900)
+  m.fire("MERCHANT_CLOSED")
+  eq(last(ns).coin, 0)
 end)
