@@ -1,15 +1,14 @@
 local _, ns = ...
 
--- Opt-in recorder of what the client lets an addon see in a dungeon. The player sends the saved file by hand.
-local Log = {}
-ns.DungeonLog = Log
-
+-- Records on its own what the client lets an addon see in a dungeon run, for building the tracker.
 local CAP = 3000
 local TEXT = 120
-local FILE = "Log out or type /reload so the game writes the file WTF/Account/<account>/SavedVariables/Coinwise.lua."
+local RUNS = 2
+local GRACE = 600
 
+local ZONE_EVENTS = { PLAYER_ENTERING_WORLD = true, ZONE_CHANGED_NEW_AREA = true }
 local EVENTS = {
-  "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL",
+  "LFG_COMPLETION_REWARD", "SCENARIO_COMPLETED", "ENCOUNTER_STATE_CHANGED", "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL",
   "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_SYSTEM", "PLAYER_MONEY", "LOOT_READY", "LOOT_OPENED",
   "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "START_LOOT_ROLL", "LOOT_ITEM_ROLL_WON", "LOOT_HISTORY_UPDATE_DROP",
   "LOOT_HISTORY_UPDATE_ENCOUNTER", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_REGEN_DISABLED",
@@ -27,7 +26,7 @@ local OWN_TEXT = {
 }
 
 local frame = CreateFrame("Frame")
-local money, durabilityAt
+local money, durabilityAt, recording
 
 local function secret(value)
   return ns.Events.secret(value)
@@ -81,22 +80,45 @@ local function encode(value)
   return { y = kind }
 end
 
-local function count()
-  return #ns.App.db.dungeonLog.entries
+-- The run still being followed, if any.
+local function current()
+  local log = ns.App.db.dungeonLog
+  local run = log and log.runs and log.runs[#log.runs]
+  if run and not run.closed then return run end
 end
 
-local function halt()
-  ns.App.db.dungeonLog.on = false
+local function expired(run)
+  return run.leftAt and time() - run.leftAt >= GRACE
+end
+
+local function watchZones()
+  for event in pairs(ZONE_EVENTS) do frame:RegisterEvent(event) end
+end
+
+local function idle()
+  recording = false
   frame:UnregisterAllEvents()
+  watchZones()
+end
+
+local function close(run)
+  run.closed = true
+  idle()
+end
+
+local function expire()
+  local run = current()
+  if run and expired(run) then close(run) end
 end
 
 local function add(event, args)
-  local log = ns.App.db.dungeonLog
-  if not log.on then return end
-  log.entries[#log.entries + 1] = { t = time() - log.start, e = event, a = args }
-  if #log.entries < CAP then return end
-  halt()
-  print("Coinwise: dungeon log is full and has stopped. " .. count() .. " notes kept on this computer. " .. FILE)
+  local run = current()
+  if not run or run.full then return end
+  if expired(run) then return close(run) end
+  run.entries[#run.entries + 1] = { t = time() - run.start, e = event, a = args }
+  if #run.entries < CAP then return end
+  run.full = true
+  idle()
 end
 
 local function note(event, ...)
@@ -113,7 +135,11 @@ local function chat(event, ...)
   local text = ...
   local hidden = secret(text)
   local own = not hidden and ownText(event, text)
-  if event == "CHAT_MSG_SYSTEM" and not hidden and not own then return end
+  if event == "CHAT_MSG_SYSTEM" and not hidden then
+    if not own then return end
+    local run = current()
+    if run and matches(text, "INSTANCE_RESET_SUCCESS") then run.reset = true end
+  end
   local args = {}
   for i = 1, select("#", ...) do
     local value = select(i, ...)
@@ -154,31 +180,46 @@ local function moneyChanged()
   note("PLAYER_MONEY", delta)
 end
 
-frame:SetScript("OnEvent", function(_, event, ...)
-  if OWN_TEXT[event] then return chat(event, ...) end
-  if event == "PLAYER_MONEY" then return moneyChanged() end
-  if event == "UPDATE_INVENTORY_DURABILITY" then
-    if durabilityAt and GetTime() - durabilityAt < 60 then return end
-    durabilityAt = GetTime()
-  end
-  note(event, ...)
-  if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
-    note("GetInstanceInfo", GetInstanceInfo())
-  elseif event == "MERCHANT_SHOW" then
-    note("GetRepairAllCost", GetRepairAllCost())
-  elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
-    slots()
-  end
-end)
+-- Calls an API this client may lack; the note starts with whether the call worked.
+local function probe(label, fn, ...)
+  note(label, pcall(fn, ...))
+end
 
-local function listen()
-  local log = ns.App.db.dungeonLog
+local function bossList(run, mapID)
+  local ok, journal = pcall(function() return C_EncounterJournal.GetInstanceForGameMap(mapID) end)
+  note("GetInstanceForGameMap", ok, journal)
+  run.bosses = {}
+  if not ok or secret(journal) or not journal then return end
+  for i = 1, 30 do
+    local found, name, _, bossID, _, _, _, encounterID = pcall(EJ_GetEncounterInfoByIndex, i, journal)
+    note("EJ_BOSS", i, found, name, bossID, encounterID)
+    if not found or (not secret(name) and not name) then return end
+    if not secret(bossID) then run.bosses[#run.bosses + 1] = bossID end
+  end
+end
+
+local function progress(run)
+  local ok, left, extending, total, done = pcall(GetInstanceLockTimeRemaining)
+  note("GetInstanceLockTimeRemaining", ok, left, extending, total, done)
+  if ok and not secret(total) and type(total) == "number" then
+    for i = 1, math.min(total, 30) do
+      probe("GetInstanceLockTimeRemainingEncounter", GetInstanceLockTimeRemainingEncounter, i)
+    end
+  end
+  for _, bossID in ipairs(run.bosses or {}) do
+    probe("IsEncounterComplete", C_EncounterJournal and C_EncounterJournal.IsEncounterComplete, bossID)
+  end
+end
+
+local function listen(run)
+  if recording or run.full then return end
+  recording = true
   money, durabilityAt = GetMoney(), nil
   if secret(money) then money = nil end
-  log.failed = {}
+  run.failed = {}
   for _, event in ipairs(EVENTS) do
     -- Registering an event this client does not know raises an error.
-    if not pcall(frame.RegisterEvent, frame, event) then log.failed[#log.failed + 1] = event end
+    if not pcall(frame.RegisterEvent, frame, event) then run.failed[#run.failed + 1] = event end
   end
   -- The reset messages vary by client, so every one it defines counts.
   local resets = {}
@@ -190,22 +231,86 @@ local function listen()
   OWN_TEXT.CHAT_MSG_SYSTEM = resets
 end
 
-function Log.toggle()
-  local log = ns.App.db.dungeonLog
-  if log and log.on then
-    halt()
-    print("Coinwise: dungeon log off. " .. count() .. " notes kept on this computer. " .. FILE)
-    return
-  end
-  ns.App.db.dungeonLog = { on = true, start = time(), entries = {} }
-  listen()
-  print("Coinwise: dungeon log on. It takes notes on your dungeon run, and they stay on this computer. " ..
-    "Older notes are cleared. Type /cw log again to stop.")
+-- Whether this is a 5-man dungeon, its map ID, and whether the client hid the instance type.
+local function place()
+  local _, kind, _, _, _, _, _, mapID = GetInstanceInfo()
+  local hidden = secret(kind)
+  if hidden then kind = select(2, IsInInstance()) end
+  if secret(mapID) then mapID = nil end
+  return not secret(kind) and kind == "party", mapID, hidden
 end
 
-ns.Events.on("PLAYER_LOGIN", function()
-  local log = ns.App.db.dungeonLog
-  if not log or not log.on then return end
-  listen()
-  print("Coinwise: dungeon log is still on. Type /cw log to stop.")
+-- Starts, continues or ends a run for where the player is now. Returns a run that has just started.
+local function follow()
+  local run = current()
+  if run and expired(run) then
+    close(run)
+    run = nil
+  end
+  local inside, mapID, hidden = place()
+  if not inside then
+    if not run then return end
+    run.leftAt = run.leftAt or time()
+    listen(run)
+    C_Timer.After(run.leftAt + GRACE - time(), expire)
+    return
+  end
+  if run and ((run.leftAt and run.reset) or (mapID and run.id and mapID ~= run.id)) then
+    close(run)
+    run = nil
+  end
+  local started
+  if not run then
+    local log = ns.App.db.dungeonLog
+    if not log or not log.runs then
+      log = { runs = {} }
+      ns.App.db.dungeonLog = log
+    end
+    run = { start = time(), entries = {} }
+    started = run
+    log.runs[#log.runs + 1] = run
+    while #log.runs > RUNS do table.remove(log.runs, 1) end
+    if not log.told then
+      log.told = true
+      print("Coinwise: noting this dungeon run to prepare the dungeon tracker. Notes stay on this computer.")
+    end
+  end
+  run.leftAt, run.reset, run.id = nil, nil, run.id or mapID
+  listen(run)
+  return started, hidden
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+  if ZONE_EVENTS[event] then
+    local started, hidden = follow()
+    note(event, ...)
+    note("GetInstanceInfo", GetInstanceInfo())
+    if not started then return end
+    if hidden then note("SECRET_INSTANCE_TYPE") end
+    bossList(started, started.id)
+    return progress(started)
+  end
+  if OWN_TEXT[event] then return chat(event, ...) end
+  if event == "PLAYER_MONEY" then return moneyChanged() end
+  if event == "UPDATE_INVENTORY_DURABILITY" then
+    if durabilityAt and GetTime() - durabilityAt < 60 then return end
+    durabilityAt = GetTime()
+  end
+  note(event, ...)
+  if event == "MERCHANT_SHOW" then
+    note("GetRepairAllCost", GetRepairAllCost())
+  elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
+    slots()
+  elseif event == "ENCOUNTER_END" or event == "LFG_COMPLETION_REWARD" or event == "SCENARIO_COMPLETED" then
+    local run = current()
+    if run then progress(run) end
+  end
 end)
+
+-- Logging out counts as leaving, so a run is not continued the next day.
+ns.Events.on("PLAYER_LOGOUT", function()
+  local run = current()
+  if run then run.leftAt = run.leftAt or time() end
+end)
+
+watchZones()
