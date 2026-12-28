@@ -2139,7 +2139,6 @@ test("Sell says an old price may be out of date before it says to list, until th
   open(ns, m)
   click(auction(), "Sell")
   m.wait()
-  local WARNING = "This price may be out of date. Scan again before you list."
   local listing = 0
   for _, row in ipairs(rows(auction())) do
     row.scripts.OnClick(row)
@@ -2148,18 +2147,54 @@ test("Sell says an old price may be out of date before it says to list, until th
     if row.item.verdict == "list" or row.item.verdict == "lower" then
       listing = listing + 1
       local text = allText(auction())
-      local warned = assert(text:find(WARNING, 1, true), text)
-      assert(warned < text:find(plain(ns.Theme.coins(row.item.headline)), warned, true), "the warning comes first")
+      for _, wanted in ipairs({ "Scan before you list", "This price may be out of date.", "Price when last scanned" }) do
+        has(auction(), wanted)
+      end
+      for _, advice in ipairs({ row.item.headline, row.item.reason, row.item.how }) do
+        eq(text:find(plain(ns.Theme.coins(advice)), 1, true), nil, "no advice at an old price")
+      end
+      eq(text:find("You get back", 1, true), nil)
       assert(text:find("Old price", 1, true))
       eq(row.verdict.text, "Scan first")
       market.latest[row.item.itemID].t = time()
       ns.Events.fire("LIVE_PRICE", row.item.itemID)
       m.wait()
-      eq(allText(auction()):find(WARNING, 1, true), nil)
+      text = allText(auction())
+      eq({ text:find("Scan before you list", 1, true), text:find("Price when last scanned", 1, true) }, {})
+      has(auction(), plain(ns.Theme.coins(row.item.headline)))
+      has(auction(), "Show in auction house")
       eq(row.verdict.text, row.item.verdict == "list" and "List it" or "Lower price")
     end
   end
   assert(listing >= 2, "both kinds of listing were shown")
+end)
+
+test("the main button in Sell scans when the price is old", function()
+  local ns, m = boot()
+  trade(ns, m)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 7200
+  for _, latest in pairs(market.latest) do latest.t = m.now - 7200 end
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  for _, row in ipairs(rows(auction())) do
+    if row.item.verdict == "list" then row.scripts.OnClick(row) end
+  end
+  m.wait()
+  -- Selecting a row asks for its price, and the auction house answers one question a second.
+  click(auction(), "Scan now")
+  m.wait()
+  has(auction(), "The auction house is busy.")
+  m.wait(2)
+  click(auction(), "Scan now")
+  m.wait()
+  eq(ns.Theme.scan.running, true)
+  has(auction(), "Scanning...")
+  eq(button(auction(), "Scanning...").enabled, false)
+  layout(auction(), "Sell while scanning")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  ns.Theme.scan.running = false
 end)
 
 test("Sell asks for one sale when the proof of a vendor price has run out", function()
