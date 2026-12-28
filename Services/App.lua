@@ -184,10 +184,12 @@ function App.goods()
   return ns.Seller.list(App.pricing(), saleArgs())
 end
 
--- The same advice for the pinned product, as if the pin had set none aside; and the pricing it came from.
-function App.sale(itemID)
-  local P = App.pricing(true)
-  return ns.Seller.item(P, itemID, saleArgs()), P
+-- The same advice for the `units` a pin has left of its product, and the pricing it came from. Every other unit is
+-- the Sell tab's.
+function App.sale(itemID, units)
+  local P, args = App.pricing(true), saleArgs()
+  args.limit = units
+  return ns.Seller.item(P, itemID, args), P
 end
 
 local function reminderText(P, itemID, reminder)

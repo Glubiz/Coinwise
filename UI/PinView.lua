@@ -122,13 +122,13 @@ local function showInAuction(pin)
 end
 
 -- The last step's line, button and action follow the Sell tab's advice for the product.
-local function sellAction(P, state, step)
+local function sellAction(state, step)
   local pin, item = state.pin, state.sale
   local going = step.qty .. " to go"
+  if state.spare == 0 then
+    return state.kept and "The rest is kept back." or "Nothing left to sell.", "Unpin", ns.Pins.unpin
+  end
   if not item then
-    if state.pricing and state.pricing:keptByPlayer(pin.itemID) then
-      return "You keep " .. name(P, pin.itemID) .. " back, so there is nothing to sell."
-    end
     if pin.toVendor then return going, toVendor() end
     return going, showInAuction(pin)
   end
@@ -162,7 +162,7 @@ local function action(P, state, step)
   if step.kind == "craft" then
     return step.qty .. " to go, in your profession window", "Craft", function() craft(pin, step.qty) end
   end
-  return sellAction(P, state, step)
+  return sellAction(state, step)
 end
 
 local function drawStep(frame, P, state, step)
@@ -174,7 +174,7 @@ local function drawStep(frame, P, state, step)
   frame.check:SetShown(step.done)
   frame.box:SetScript("OnClick", function() ns.Pins.tick(step.key) end)
   local heading = stepTitle(P, state.pin, step)
-  if current and step.kind == "sell" and state.sale then
+  if current and step.kind == "sell" and state.sale and state.spare > 0 then
     heading = Theme.coins((ns.Seller.said(state.pricing, state.sale)))
   end
   -- Advice on selling is longer than the other steps' lines.

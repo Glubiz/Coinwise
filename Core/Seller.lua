@@ -163,10 +163,12 @@ local function advise(P, item, args)
   end
 
   local ask, deposit, ended = ns.Ledger.asked(args.log, itemID, args.key, args.now)
-  if item.listed > 0 and ended then
+  -- What is listed is the Sell tab's to advise on.
+  local mine = not item.limited and item.listed > 0
+  if mine and ended then
     return verdict(item, "wait", "Check your mail", "The auctions Coinwise saw you list have run out.")
   end
-  if item.listed > 0 and ask and low < shown(ask) then
+  if mine and ask and low < shown(ask) then
     if item.relist == 0 then
       return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) ..
         ". You keep these back, so listing them again is not advised.")
@@ -230,12 +232,14 @@ local function describe(P, itemID, args)
   -- What is kept comes out of the units on hand, and they count as paid for first: no profit is claimed on a guess.
   local kept = math.min(ns.Keep.units(P.keep, itemID), inBags + mail)
   local free = inBags + mail - kept
+  -- A pin advises on its own units alone: those in hand, never more than it has left, and none that are listed.
+  if args.limit then free = math.min(free, args.limit) end
   inBags = math.min(inBags, free)
   mail = free - inBags
-  local qty = free + listed
+  local qty = free + (args.limit and 0 or listed)
   if qty <= 0 then return nil end
   local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = free,
-    listed = listed, paid = math.max(0, math.min(paid - kept, qty)), unit = unit, low = rivalLow(P, itemID),
+    listed = listed, limited = args.limit ~= nil, paid = math.max(0, math.min(paid - kept, qty)), unit = unit, low = rivalLow(P, itemID),
     usual = P:usual(itemID), sold = P:sold(itemID), moved = P:moved(itemID), lost = ns.Ledger.lost(args.log, itemID) }
   -- Cancelled auctions would come back to hand, where what is still kept is taken first.
   item.relist = math.max(0, listed - math.max(0, ns.Keep.units(P.mine, itemID) - onHand))

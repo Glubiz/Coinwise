@@ -2302,10 +2302,9 @@ test("the panel opens Keep back, gold applies at once and invalid input changes 
   has(window, "Drag an item here to add it")
   local gold = boxes()[1]
   typeIn(m, gold, "100")
-  eq(ns.App.char().keep.gold, nil)
+  eq(ns.App.char().keep.gold, 1000000)
   gold:ClearFocus()
   m.wait()
-  eq(ns.App.char().keep.gold, 1000000)
   has(window, "You carry 260g, so plans can use up to 160g.")
   typeIn(m, gold, "1x")
   eq(ns.App.char().keep.gold, 1000000)
@@ -2345,6 +2344,8 @@ test("items are added from the cursor, edited and removed", function()
   eq({ ns.App.char().keep.items[10], m.cursor }, { "all" })
   eq(boxes()[2].text, "All")
   typeIn(m, boxes()[2], "20")
+  eq(ns.App.char().keep.items[10], "all")
+  boxes()[2]:ClearFocus()
   eq(ns.App.char().keep.items[10], 20)
   typeIn(m, boxes()[2], "")
   eq(ns.App.char().keep.items[10], 20)
@@ -2843,6 +2844,35 @@ test("a pinned plan replaces the panel, step by step, until Done opens Profit", 
   has(panel(), "In town")
 end)
 
+test("a pinned sell step with nothing left to sell offers Unpin", function()
+  local ns, m = boot()
+  tailor(ns, m, 2)
+  ns.Panel.toggle()
+  m.wait()
+  click(panel(), "Pin this plan")
+  m.wait()
+  local crafts = ns.App.char().pin.qty
+  m.bags[4], m.bags[5] = 2 * crafts, 2 * crafts
+  m.fire("BAG_UPDATE_DELAYED")
+  for _ = 1, crafts do m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 100) end
+  m.bags[4], m.bags[5], m.bags[3] = 0, 0, crafts
+  m.fire("BAG_UPDATE_DELAYED")
+  ns.App.char().keep = { items = { [3] = crafts } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "The rest is kept back.")
+  ns.App.char().keep = nil
+  m.bags[3] = 0
+  m.fire("BAG_UPDATE_DELAYED")
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Nothing left to sell.")
+  layout(panel(), "nothing left to sell")
+  click(panel(), "Unpin")
+  m.wait()
+  eq(ns.App.char().pin, nil)
+end)
+
 test("many materials are one step, and a plan that stops paying offers Unpin", function()
   local ns, m = boot()
   tailor(ns, m, 4)
@@ -2892,7 +2922,7 @@ test("Price timing does not say to sell what is kept", function()
   has(auction(), "Sell yours")
 end)
 
-test("typed gold applies after two seconds, never from an empty box, and cancels an open quote", function()
+test("less kept waits for Enter, never a pause or an empty box, and blocks Confirm until then", function()
   local ns, m = boot()
   ns.App.char().keep = { gold = 500, items = {} }
   vendorDeal(ns, m, 1500)
@@ -2903,15 +2933,51 @@ test("typed gold applies after two seconds, never from an empty box, and cancels
   m.wait()
   local gold = boxes()[1]
   typeIn(m, gold, "")
-  m.wait(3)
+  eq(ns.Keep.unapplied, false)
+  typeIn(m, gold, "0")
+  m.wait(10)
   eq({ ns.App.char().keep.gold, m.count("CancelCommoditiesPurchase") }, { 500, 0 })
-  typeIn(m, gold, "1")
-  m.wait(1)
-  typeIn(m, gold, "12")
-  m.wait(1.5)
-  eq(ns.App.char().keep.gold, 500)
-  m.wait(1)
-  eq({ ns.App.char().keep.gold, m.count("CancelCommoditiesPurchase") }, { 120000, 1 })
+  click(auction(), "Confirm ")
+  m.wait()
+  has(auction(), "Press Enter in Keep back first.")
+  eq(m.count("ConfirmCommoditiesPurchase"), 0)
+  gold.scripts.OnEnterPressed(gold)
+  m.wait()
+  eq({ ns.App.char().keep.gold, m.count("CancelCommoditiesPurchase"), ns.Keep.unapplied }, { 0, 1, false })
+end)
+
+test("typing a larger amount never passes through a smaller one, and Escape brings the old one back", function()
+  local ns, m = boot()
+  ns.App.char().keep = { gold = 5000000, items = { [10] = 50 } }
+  ns.App.db.items[10] = { name = "Thing", stack = 20 }
+  ns.Panel.toggle()
+  m.wait()
+  openKeep(m)
+  local gold, lowest = boxes()[1], math.huge
+  for _, text in ipairs({ "6", "60", "600" }) do
+    typeIn(m, gold, text)
+    lowest = math.min(lowest, ns.App.char().keep.gold)
+  end
+  eq({ lowest, ns.App.char().keep.gold }, { 5000000, 6000000 })
+  gold.scripts.OnEscapePressed(gold)
+  eq(ns.App.char().keep.gold, 5000000)
+  openKeep(m)
+  typeIn(m, boxes()[1], "7")
+  boxes()[1].scripts.OnEscapePressed(boxes()[1])
+  eq(ns.App.char().keep.gold, 5000000)
+  -- Items follow the same rule, with All the most.
+  openKeep(m)
+  local item = boxes()[2]
+  typeIn(m, item, "6")
+  eq({ ns.App.char().keep.items[10], ns.Keep.unapplied }, { 50, true })
+  typeIn(m, item, "60")
+  eq({ ns.App.char().keep.items[10], ns.Keep.unapplied }, { 60, false })
+  typeIn(m, item, "all")
+  eq(ns.App.char().keep.items[10], "all")
+  typeIn(m, item, "5")
+  eq(ns.App.char().keep.items[10], "all")
+  click(keepWindow(), "Done")
+  eq(ns.App.char().keep.items[10], 5)
 end)
 
 test("a vendor price that is not confirmed stays on screen when the panel folds", function()

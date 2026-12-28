@@ -57,6 +57,8 @@ end
 function Buyer.confirm(total)
   if not pending or not pending.total or pending.confirming then return false end
   if total ~= pending.total then return false, "The price changed. Check the new total, then confirm again." end
+  -- The quote stays: the amount takes effect on Enter.
+  if ns.Keep.unapplied then return false, "Press Enter in Keep back first." end
   local why = short(total)
   if not why and kept() > pending.kept then why = "You keep more gold now than at the quote. Nothing was bought." end
   if why then
