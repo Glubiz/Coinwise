@@ -12,8 +12,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
-  you keep is not bought while you hold no more than that. The gold box applies on Enter, on leaving it, on Done
-  or 2 seconds after typing.
+  you keep is not bought while you hold no more than that. Keeping more applies as you type; keeping less on Enter,
+  Done or leaving the box. Escape brings the old amount back.
 - **Ready now** in the panel: profession cooldowns and the Salt Shaker across your characters on this realm and
   faction, with a chat line at login. Each character shows up after it has logged in once and, for recipes, opened
   its profession window.

@@ -9,8 +9,6 @@ local CONTENT = WIDTH - 2 * PAD
 local ROWS, ROW_HEIGHT, LIST_TOP = 6, 59, 264
 
 local window, request
--- How long after the last key the typed gold counts, as a click outside need not leave the box.
-local TYPED_SECONDS = 2
 local w = { rows = {} }
 local offset = 0
 
@@ -26,8 +24,15 @@ local function changed()
   ns.Events.fire("DATA_CHANGED")
 end
 
--- `onType` follows each keystroke; `onDone` only takes the text when the box is left.
-local function box(parent, width, onType, onDone)
+-- True when `amount` keeps more than `stored` does.
+local function more(amount, stored)
+  if type(stored) ~= "number" then return amount == "all" and stored == nil end
+  return amount == "all" or amount > stored
+end
+
+-- Keeping more counts as it is typed. Keeping less waits for Enter, Done or leaving the box, so that half a typed
+-- number never frees anything. `bind()` gives the reader and writer of the amount being edited.
+local function box(parent, width, parse, bind)
   local edit = CreateFrame("EditBox", nil, parent)
   edit:SetSize(width, 44)
   Theme.surface(edit, "window", "edge")
@@ -37,19 +42,37 @@ local function box(parent, width, onType, onDone)
   edit:SetTextInsets(8, 10, 0, 0)
   edit:SetAutoFocus(false)
   edit:SetMaxLetters(9)
-  edit:SetScript("OnTextChanged", function(self, typed)
-    if typed and onType then onType(self, self:GetText() or "") end
+  local read, store, before, discard
+  -- The typed amount that is not in force yet, or nil.
+  local function typed()
+    local amount = parse(edit:GetText() or "")
+    if amount ~= nil and amount ~= read() then return amount end
+  end
+  edit:SetScript("OnTextChanged", function(_, byUser)
+    if not byUser then return end
+    local amount = typed()
+    if amount and more(amount, read()) then store(amount) end
+    ns.Keep.unapplied = typed() ~= nil
   end)
-  edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+  edit:SetScript("OnEditFocusGained", function(self)
+    read, store = bind()
+    before = read()
+    self:HighlightText()
+  end)
   -- Shows the stored amount again, in case what was typed did not count.
   edit:SetScript("OnEditFocusLost", function(self)
     self:HighlightText(0, 0)
-    if onDone then onDone(self:GetText() or "") end
+    ns.Keep.unapplied = false
+    local amount = not discard and read and typed()
+    if amount then store(amount) end
     request()
   end)
   edit:SetScript("OnEnterPressed", edit.ClearFocus)
   edit:SetScript("OnEscapePressed", function(self)
+    discard = true
     self:ClearFocus()
+    discard = false
+    if read and read() ~= before then store(before) end
     window:Hide()
   end)
   return edit
@@ -91,11 +114,12 @@ local function buildRow(index)
   Theme.place(row.icon, row, 0, 9)
   row.name = Theme.text(row, 16, "text", CONTENT - 54 - 124, true)
   row.name:SetMaxLines(2)
-  row.amount = box(row, 72, function(_, text)
-    local amount = ns.Keep.parseAmount(text)
-    if not amount then return end
-    keep().items[row.itemID] = amount
-    changed()
+  row.amount = box(row, 72, ns.Keep.parseAmount, function()
+    local itemID = row.itemID
+    return function() return keep().items[itemID] end, function(amount)
+      keep().items[itemID] = amount
+      changed()
+    end
   end)
   Theme.place(row.amount, row, CONTENT - 116, 8)
   row.remove = Theme.button(row, 32, 32, "plain", "X", function()
@@ -175,20 +199,15 @@ local function build()
   label:SetText("Always keep")
   Theme.place(label, w.card, 14, 25)
   -- An empty box keeps the old amount.
-  local function apply(text)
-    local copper = text:match("%d") and ns.Keep.parseGold(text)
-    if not copper or copper == ns.Keep.gold(keep()) then return end
-    keep().gold = copper
-    changed()
+  local function parse(text)
+    return text:match("%d") and ns.Keep.parseGold(text) or nil
   end
-  local keys = 0
-  w.gold = box(w.card, 96, function(self)
-    keys = keys + 1
-    local last = keys
-    C_Timer.After(TYPED_SECONDS, function()
-      if last == keys then apply(self:GetText() or "") end
-    end)
-  end, apply)
+  w.gold = box(w.card, 96, parse, function()
+    return function() return ns.Keep.gold(keep()) end, function(copper)
+      keep().gold = copper
+      changed()
+    end
+  end)
   Theme.place(w.gold, w.card, CONTENT - 138, 12)
   local coin = w.card:CreateTexture(nil, "ARTWORK")
   coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")

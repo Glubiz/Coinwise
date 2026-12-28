@@ -626,3 +626,26 @@ test("a pinned craft is not refused for the least deposit on its first one", fun
   local state = ns.Pins.state()
   eq({ state.why, state.play and state.play.qty }, { nil, 4 })
 end)
+
+test("the pin and the Sell tab never advise on the same units", function()
+  local ns, m = crafted()
+  bags(m, { [BAG] = 34 })
+  local state = ns.Pins.state()
+  eq({ state.sale.free, state.sale.qty, sellItem(ns, BAG).free }, { 4, 4, 30 })
+  -- Listed units are the Sell tab's: the pin advises on the two it has left.
+  bags(m, { [BAG] = 32 })
+  ns.Events.fire("LISTED", BAG, 2)
+  state = ns.Pins.state()
+  eq({ state.sale.free, state.sale.qty, state.sale.verdict, sellItem(ns, BAG).free }, { 2, 2, "list", 30 })
+end)
+
+test("a pin with nothing left to sell says why", function()
+  local ns, m = crafted()
+  ns.App.char().keep = { items = { [BAG] = 4 } }
+  local state = ns.Pins.state()
+  eq({ state.spare, state.kept }, { 0, true })
+  ns.App.char().keep = nil
+  bags(m, { [BAG] = 0 })
+  state = ns.Pins.state()
+  eq({ state.spare, state.kept }, { 0, false })
+end)
