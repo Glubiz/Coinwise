@@ -92,11 +92,13 @@ test("goods are followed from buying through crafting, selling, expiry, relistin
   eq(held(ns2, 1), { 4, 100, 0, 4 })
   eq(held(ns2, 2), { 1, 200, 0, 0 })
   -- Used up, vendored or lost: the record follows the count down, never below zero.
+  m2.advance(11)
   bags(m2, { [1] = 4, [2] = 1 })
   bags(m2, { [1] = 1 })
   eq({ held(ns2, 1)[1], held(ns2, 2)[1] }, { 1, 1 })
   bags(m2, { [1] = 0, [2] = 0 })
   eq({ held(ns2, 1)[1], held(ns2, 2)[1] }, { 0, 0 })
+  m2.advance(4 * 86400)
   bags(m2, { [1] = 9 })
   eq(held(ns2, 1)[1], 0, "no cost is invented")
 end)
@@ -328,4 +330,251 @@ test("units without a paid record are taken to cost what you paid last", functio
   bags(m, { [1] = 1 })
   -- One held at 9g and one more for 1g make 10g, over 10% of 101g with the 9g in it.
   eq(ns.App.pricing():fits(1, 1, 2 * G, 0), false)
+end)
+
+local function rec(ns, id)
+  return ns.App.char().holdings[ns.App.marketKey()][id]
+end
+
+local function invested(ns)
+  return ns.App.pricing().invested
+end
+
+local DAYS = 86400
+
+test("a quote must stay near the plan, keep its return and pass the limits at its real total", function()
+  local ns = boot()
+  local P = ns.Pricing.new({ market = { latest = {}, history = {}, sales = {} }, items = {}, day = 1, now = 1,
+    money = 1000 })
+  local buy = { cost = 100 }
+  local function refused(play, total, pricing)
+    return ns.Deals.quoted(pricing or P, play, buy, total) ~= nil
+  end
+  local play = { itemID = 1, cash = 100, cost = 100, gain = 50 }
+  eq({ refused(play, 105), refused(play, 106) }, { false, true })
+  eq(refused({ itemID = 1, cash = 100, cost = 100, gain = 13 }, 104), true, "return under 10%")
+  eq(refused({ itemID = 1, cash = 998, cost = 998, gain = 500 }, 104), true, "gold")
+  local risk = { itemID = 1, cash = 100, cost = 100, gain = 50, risk = { units = 1, cash = 100, sunk = 0 } }
+  eq({ refused(risk, 100), refused(risk, 101) }, { false, true }, "10% of gold")
+end)
+
+test("the buyer refuses what its check refuses", function()
+  local ns, m, put = boot()
+  put(1, { { 100, 50 } })
+  m.fire("AUCTION_HOUSE_SHOW")
+  ns.Buyer.start(1, 5, 1000, function(total) return total > 500 and "Too dear." or nil end)
+  m.fire("COMMODITY_PRICE_UPDATED", 110, 550)
+  eq({ m.messages.BUY_QUOTE[1], m.count("CancelCommoditiesPurchase") }, { { 1, 550, false, "Too dear." }, 1 })
+  eq(ns.Buyer.confirm(550), false)
+end)
+
+test("crafting does not pass for collected mail, whichever is heard first", function()
+  for _, bagsFirst in ipairs({ false, true }) do
+    local ns, m = boot()
+    ns.App.char().recipes[5] = { id = 5, itemID = 2, min = 1, reagents = { { 1, 1 } } }
+    ns.Events.fire("BUY_DONE", 2, 2, 200)
+    ns.Events.fire("BUY_DONE", 1, 3, 300)
+    bags(m, { [1] = 3 })
+    for i = 1, 3 do
+      if bagsFirst then bags(m, { [1] = 3 - i, [2] = i }) end
+      craftNow(ns, m, 5)
+      bags(m, { [1] = 3 - i, [2] = i })
+    end
+    eq({ rec(ns, 2).qty, rec(ns, 2).mail, invested(ns) }, { 5, 2, 500 }, tostring(bagsFirst))
+  end
+end)
+
+test("a merchant purchase does not pass for collected mail", function()
+  local ns, m = boot()
+  m.goods = { { itemID = 7, price = 300, stackCount = 1 } }
+  ns.Events.fire("BUY_DONE", 7, 2, 200)
+  BuyMerchantItem(1, 1)
+  bags(m, { [7] = 1 })
+  m.money = m.money - 300
+  m.fire("PLAYER_MONEY")
+  eq({ rec(ns, 7).qty, rec(ns, 7).mail }, { 3, 2 })
+end)
+
+test("a plan needing a reagent sold one auction at a time is not offered", function()
+  local ns, _, put = boot()
+  put(100, { { 5 * G, 3000 } })
+  put(200, { { G, 5000 } })
+  local recipe = { id = 1, itemID = 100, min = 1, reagents = { { 200, 1 } } }
+  eq(ns.Deals.craft(ns.App.pricing(), recipe) ~= nil, true)
+  ns.App.db.items[200].commodity = false
+  eq(ns.Deals.craft(ns.App.pricing(), recipe), nil)
+end)
+
+-- A purchase confirmed for 1000, then the window closed before the answer.
+local function lost(saved)
+  local ns, m, put = boot(nil, saved)
+  put(1, { { 100, 500 } })
+  m.fire("AUCTION_HOUSE_SHOW")
+  ns.Buyer.start(1, 10, 100)
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  ns.Buyer.confirm(1000)
+  m.fire("AUCTION_HOUSE_CLOSED")
+  return ns, m
+end
+
+test("a purchase with no answer counts as bought until it is known to have failed", function()
+  local ns, m = lost()
+  eq(invested(ns), 1000)
+  m.money = m.money - 1000
+  m.fire("PLAYER_MONEY")
+  m.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  m.advance(61)
+  inbox(m, {})
+  eq({ invested(ns), rec(ns, 1).qty }, { 1000, 10 })
+
+  ns, m = lost()
+  inbox(m, {})
+  eq(invested(ns), 1000, "too soon to tell")
+  m.advance(61)
+  inbox(m, {})
+  eq({ invested(ns), rec(ns, 1).mail }, { 0, 0 })
+
+  ns, m = lost()
+  m.advance(61)
+  inbox(m, { { daysLeft = 29.9, items = { { 1, 10 } } } })
+  eq(invested(ns), 1000, "waiting in the mail")
+
+  ns, m = lost()
+  local money = m.money - 1000
+  local ns2, m2 = mock.boot({ saved = ns.App.db })
+  m2.money = money
+  m2.fire("PLAYER_MONEY")
+  m2.advance(61)
+  m2.inbox = {}
+  m2.fire("MAIL_INBOX_UPDATE")
+  eq(invested(ns2), 1000, "a reload keeps it")
+end)
+
+test("a purchase reported failed is taken back", function()
+  local ns, m, put = boot()
+  put(1, { { 100, 500 } })
+  m.fire("AUCTION_HOUSE_SHOW")
+  ns.Buyer.start(1, 10, 100)
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  ns.Buyer.confirm(1000)
+  m.fire("COMMODITY_PURCHASE_FAILED")
+  C_AuctionHouse.ConfirmCommoditiesPurchase(1, 5)
+  m.fire("COMMODITY_PURCHASE_FAILED")
+  eq({ invested(ns), rec(ns, 1).qty, rec(ns, 1).mail }, { 0, 0, 0 })
+end)
+
+test("all sixteen attachments of a returned auction are read", function()
+  local ns, m = boot()
+  post(m, 1, 320)
+  local items = {}
+  for i = 1, 16 do items[i] = { 1, 20 } end
+  inbox(m, { { subject = "Auction expired: Herb", daysLeft = 29.9, items = items } })
+  eq({ rec(ns, 1).listed, rec(ns, 1).mail }, { 0, 320 })
+end)
+
+test("a later returned mail is not taken for an earlier one", function()
+  local ns, m = boot()
+  local function expired(count) return { returned("Auction expired: Herb", 1, count) } end
+  post(m, 1, 10)
+  inbox(m, expired(10))
+  m.advance(DAYS)
+  post(m, 1, 10)
+  inbox(m, expired(10))
+  eq(rec(ns, 1).expired, 20, "the same daysLeft a day later")
+  -- Collected, and another like it within three minutes.
+  inbox(m, {})
+  post(m, 1, 10)
+  m.advance(60)
+  inbox(m, { { subject = "Auction expired: Herb", daysLeft = 29.9 + 30 / DAYS, items = { { 1, 10 } } } })
+  eq(rec(ns, 1).expired, 30)
+  -- Taking part of one leaves the same mail.
+  inbox(m, { { subject = "Auction expired: Herb", daysLeft = 29.9 + 20 / DAYS, items = { { 1, 4 } } } })
+  eq(rec(ns, 1).expired, 30)
+end)
+
+test("a listing ages from its own day, however busy the item stays", function()
+  local ns, m = boot()
+  post(m, 1, 5)
+  m.advance(20 * DAYS)
+  post(m, 1, 2)
+  m.advance(13 * DAYS)
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(rec(ns, 1).listed, 2)
+end)
+
+test("units that vanish unexplained still count for three days, and take their cost back if seen", function()
+  local ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  bags(m, { [1] = 4 })
+  eq({ rec(ns, 1).qty, invested(ns), ns.App.pricing():held(1) }, { 4, 1000, 10 })
+  bags(m, { [1] = 10 })
+  eq({ rec(ns, 1).qty, invested(ns) }, { 10, 1000 })
+  m.advance(11)
+  bags(m, { [1] = 0 })
+  m.advance(3 * DAYS + 1)
+  eq({ invested(ns), ns.App.pricing():held(1) }, { 0, 0 })
+end)
+
+test("a craft that was never announced still carries its cost to the product", function()
+  local ns, m = boot()
+  ns.App.char().recipes[5] = { id = 5, itemID = 2, min = 1, reagents = { { 1, 2 } } }
+  ns.Events.fire("BUY_DONE", 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  bags(m, { [1] = 4 })
+  bags(m, { [2] = 3 })
+  eq({ rec(ns, 2).qty, invested(ns) }, { 3, 1000 })
+  m.advance(4 * DAYS)
+  eq(invested(ns), 1000)
+end)
+
+test("an unannounced post counts, and hearing of it twice in either order counts once", function()
+  for _, order in ipairs({ { "owned", "created" }, { "created", "owned" }, {} }) do
+    local ns, m = boot()
+    ns.Events.fire("BUY_DONE", 1, 10, 1000)
+    bags(m, { [1] = 10 })
+    m.auctions = { { status = 0, quantity = 6, itemKey = { itemID = 1 } } }
+    C_AuctionHouse.PostCommodity({ itemID = 1 }, 1, 6, 100)
+    for _, heard in ipairs(order) do
+      m.fire(heard == "owned" and "OWNED_AUCTIONS_UPDATED" or "AUCTION_HOUSE_AUCTION_CREATED", 1)
+    end
+    bags(m, { [1] = 4 })
+    m.advance(4 * DAYS)
+    eq({ rec(ns, 1).listed, rec(ns, 1).qty, invested(ns) }, { 6, 10, 1000 }, table.concat(order, " "))
+  end
+end)
+
+test("missing mail subjects and a secret unit are survived", function()
+  local ns, m = boot()
+  ns.App.db.items[1] = { name = "Herb" }
+  AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT = nil, nil
+  inbox(m, { { subject = "Anything", daysLeft = 29, items = { { 1, 1 } } },
+    { name = "Herb", bid = 500, count = 5, daysLeft = 29 } })
+  eq(rec(ns, 1).sold, 5)
+  m.fire("UNIT_SPELLCAST_SUCCEEDED", { secret = true }, "g", 5)
+end)
+
+test("counts that all read as nothing just after login change nothing", function()
+  local ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  local ns2, m2 = boot(nil, ns.App.db)
+  bags(m2)
+  eq({ rec(ns2, 1).qty, rec(ns2, 1).away }, { 10, nil })
+  m2.advance(11)
+  bags(m2)
+  eq(rec(ns2, 1).qty, 0)
+  eq(ns.App.char().holdings ~= nil, true)
+end)
+
+test("goods bought back from a vendor take their cost back", function()
+  local ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 1, price = 1500, qty = 10 } }
+  m.fire("MERCHANT_UPDATE")
+  eq(invested(ns), 0)
+  BuybackItem(1)
+  eq({ rec(ns, 1).qty, rec(ns, 1).sold, invested(ns) }, { 10, 0, 1000 })
 end)

@@ -98,13 +98,14 @@ local function install(m)
   }
 
   _G.C_Container = {
-    GetContainerNumSlots = function(bag) return bag == 0 and #m.slots or 0 end,
+    GetContainerNumSlots = function(bag) return bag == 0 and math.max(m.backpack, #m.slots) or 0 end,
     GetContainerItemInfo = function(_, slot) return m.slots[slot] end,
     UseContainerItem = function() end,
     PickupContainerItem = function(_, slot) m.cursor = not m.cursor and m.slots[slot] and m.slots[slot].itemID or nil end,
   }
   _G.PickupMerchantItem = function() m.cursor = nil end
   _G.BuyMerchantItem = function() end
+  _G.BuybackItem = function() end
   _G.GetCursorInfo = function() if m.cursor then return "item", m.cursor end end
   _G.ERR_VENDOR_NOT_INTERESTED = "The merchant doesn't want that item."
   _G.GetNumBuybackItems = function() return #m.buyback end
@@ -245,7 +246,7 @@ function Mock.boot(opts)
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
-    guildWindow = false, auctions = {}, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
+    guildWindow = false, auctions = {}, backpack = 16, bags = {}, spells = {}, slots = {}, buyback = {}, tooltips = {}, icons = {}, quality = {}, colorblind = false }
   install(m)
   _G.CoinwiseDB = opts.saved
   _G.AuctionHouseFrame = nil

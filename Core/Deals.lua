@@ -12,6 +12,8 @@ Deals.MAX_CRAFTS = 200
 Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
 -- Percent a craft, a price step or a whole play must earn over what it costs.
 Deals.MIN_RETURN = 10
+-- Percent above the planned cost a quoted total may be.
+Deals.QUOTE_PERCENT = 5
 Deals.NO_GOLD = "That is all your gold pays for."
 Deals.RISKY = "Limited to " .. ns.Pricing.RISK_PERCENT .. "% of your gold until you have sold this yourself."
 Deals.SELL_FIRST = "You have one. Sell it to a vendor before getting more."
@@ -42,6 +44,22 @@ function Deals.sure(P, itemID, confidence)
     return "Less sure. Based on " .. P:usual(itemID).n .. " days of prices, not on your own sales."
   end
   return "A first guess. Scan for a few more days."
+end
+
+-- Why a quoted `total` for one of the play's purchases must be refused, or nil when the plan still holds at it.
+function Deals.quoted(P, play, buy, total)
+  if total * 100 > buy.cost * (100 + Deals.QUOTE_PERCENT) then
+    return "The price is now " .. money(total) .. ", more than " .. Deals.QUOTE_PERCENT .. "% above the plan."
+  end
+  local extra = math.max(0, total - buy.cost)
+  if play.cash + extra > P:cash() then return "At that price your gold does not cover the plan." end
+  if not Deals.pays(play.gain - extra, play.cost + extra) then
+    return "At that price the plan earns less than " .. Deals.MIN_RETURN .. "%."
+  end
+  local risk = play.risk
+  if risk and not P:fits(play.itemID, risk.units, risk.cash + extra, risk.sunk, risk.sales) then
+    return "At that price it passes your limit on unsold goods."
+  end
 end
 
 -- Which of the two limits on unsold goods stops a purchase of `cash`.
@@ -110,6 +128,8 @@ function Deals.shop(P, needs)
     local price = ns.VendorGoods and ns.VendorGoods[itemID]
     local qty, cost = ns.Ladder.upTo(tiers, price and price - 1, need)
     if qty < need and not price then return nil end
+    -- Coinwise cannot buy or follow what is sold one auction at a time.
+    if qty > 0 and not P:commodity(itemID) then return nil end
     if qty > 0 then
       local _, _, topUnit = ns.Ladder.take(tiers, qty)
       basket.buys[#basket.buys + 1] = { itemID = itemID, qty = qty, cost = cost, maxUnit = topUnit }
@@ -197,7 +217,7 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
   if fields.test then fields.title = "Test first: craft " .. crafts .. " x " .. P:name(recipe.itemID) .. " and sell it to a vendor" end
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
   fields.town, fields.buys = true, basket.buys
-  fields.cash = basket.cost - basket.ownedCost
+  fields.cash, fields.cost = basket.cost - basket.ownedCost, basket.cost
   -- What plays selling the same item have to share; a proven vendor sale risks nothing.
   if fields.confidence ~= "vendor" or fields.test then
     fields.risk = { units = crafts * (recipe.min or 1), cash = fields.cash, sunk = basket.paidCost,
@@ -334,7 +354,7 @@ function Deals.flip(P, itemID)
   sum[#sum + 1] = { label = "Purchase", copper = -best.cost }
   return play(P, {
     kind = "flip", itemID = itemID, qty = best.qty, gain = best.gain, seconds = AUCTION_SECONDS, town = true,
-    confidence = P:confidence(itemID), sum = sum, cash = best.cost, limitWhy = limitWhy, cut = P.cut,
+    confidence = P:confidence(itemID), sum = sum, cash = best.cost, cost = best.cost, limitWhy = limitWhy, cut = P.cut,
     risk = { units = best.qty, cash = best.cost, sunk = 0, sales = true },
     title = "Buy " .. best.qty .. " x " .. P:name(itemID) .. " and relist",
     reason = "Listed from " .. money(low) .. ", usually " .. money(usual.mid) .. " over " .. usual.n ..
@@ -386,7 +406,7 @@ function Deals.vendorFlip(P, itemID)
   if test then title = "Test first: buy " .. qty .. " x " .. P:name(itemID) .. " and sell it to a vendor" end
   return play(P, {
     kind = "vendorflip", test = test or nil, itemID = itemID, qty = qty, gain = gain, seconds = AUCTION_SECONDS, town = true,
-    confidence = "listing", cash = cost, limitWhy = limitWhy,
+    confidence = "listing", cash = cost, cost = cost, limitWhy = limitWhy,
     risk = test and { units = qty, cash = cost, sunk = 0 } or nil,
     title = title,
     reason = test and claimReason(price) or "Listed below the " .. money(price) .. " a vendor pays.",

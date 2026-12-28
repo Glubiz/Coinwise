@@ -29,6 +29,8 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
   vendor price at most 1%.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
+- A quoted price more than 5% above the plan is refused.
+- Goods that vanish without a sale, craft or post it saw still count as unsold for three days.
 - It knows what you paid from your purchases, sales mail and auctions. It loses track of goods you mail to another
   character or trade away, and does not record gear and other single auctions bought in the game's own window.
   What vendors sell always counts at the vendor price.

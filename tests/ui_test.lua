@@ -1054,6 +1054,8 @@ local function closedWhileBuying(ns, m)
   local buy = quote(ns, m, 0.9)
   click(auction(), "Confirm ")
   m.fire("AUCTION_HOUSE_CLOSED")
+  -- Counted as bought until failure is known; with that known, the plan offers it again.
+  ns.Events.fire("BUY_REVERSED", buy.itemID, buy.qty)
   m.wait()
   m.openAH()
   return buy
@@ -1804,10 +1806,10 @@ end)
 for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end
 
 -- A flip costing 10g on an item your own sales vouch for, in the smallest window.
-local function bigDeal(ns, m, money)
+local function bigDeal(ns, m, money, tiers)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[1] = { name = LONG, vendor = 100, stack = 20, bind = 0, commodity = true }
-  market.latest[1] = { t = m.now, qty = 3010, tiers = { { 10000, 10 }, { 200000, 3000 } } }
+  market.latest[1] = { t = m.now, qty = 3010, tiers = tiers or { { 10000, 10 }, { 200000, 3000 } } }
   for ago = 0, 6 do ns.History.record(market.history, 1, ns.App.day() - ago, 200000, 3010) end
   market.sales[1] = { { t = m.now, count = 400, gross = 0 } }
   market.lastScan = m.now
@@ -1855,4 +1857,21 @@ test("half your gold in unsold goods is said on the panel and in What to buy", f
   has(auction(), said)
   layout(panel(), "half panel")
   layout(auction(), "half auction")
+end)
+
+test("a quote within 5% restates the loss at its total, and a dearer one is refused", function()
+  local ns, m = boot()
+  bigDeal(ns, m, 250000, { { 8000, 5 }, { 10000, 5 }, { 200000, 3000 } })
+  has(auction(), LOSS .. " 9g (36% of your gold).")
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 9400, 94000)
+  m.wait()
+  has(auction(), LOSS .. " 9g 40s (38% of your gold).")
+  click(auction(), "Cancel")
+  m.wait()
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 9500, 95000)
+  m.wait()
+  has(auction(), "Refused. The price is now 9g 50s, more than 5% above the plan. Nothing was bought. Scan again")
+  eq(button(auction(), "Confirm "), nil)
 end)

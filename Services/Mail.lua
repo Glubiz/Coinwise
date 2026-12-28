@@ -4,7 +4,8 @@ local Mail = {}
 ns.Mail = Mail
 
 local MATCH_SECONDS, MAIL_SECONDS = 180, 30 * 86400
-local ATTACHMENTS = 12
+-- A kept inbox list gives the same daysLeft when read again; past this long it is a newer mail.
+local SAME_LIST_SECONDS = 5400
 
 -- The client's subject formats, such as "Auction expired: %s", turned into patterns.
 local function subjectOf(format)
@@ -13,13 +14,15 @@ end
 
 local function returnedKind(subject)
   if not subject then return nil end
-  if subject:find(subjectOf(AUCTION_EXPIRED_MAIL_SUBJECT)) then return "expired" end
-  if subject:find(subjectOf(AUCTION_REMOVED_MAIL_SUBJECT)) then return "cancelled" end
+  if AUCTION_EXPIRED_MAIL_SUBJECT and subject:find(subjectOf(AUCTION_EXPIRED_MAIL_SUBJECT)) then return "expired" end
+  if AUCTION_REMOVED_MAIL_SUBJECT and subject:find(subjectOf(AUCTION_REMOVED_MAIL_SUBJECT)) then
+    return "cancelled"
+  end
 end
 
 local function attachments(index)
   local items = {}
-  for slot = 1, ATTACHMENTS do
+  for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
     local _, itemID, _, count = GetInboxItem(index, slot)
     if itemID then items[#items + 1] = { itemID = itemID, count = count or 1 } end
   end
@@ -40,9 +43,11 @@ local function auctionMails(now)
         key = table.concat({ UnitName("player"), name, count, bid, buyout, deposit, consignment }, "|") }
     elseif daysLeft and returnedKind(subject) then
       local items = attachments(i)
-      -- The count is left out: taking one attachment of several must not make it a new mail.
       if items[1] then
-        mail = { returned = returnedKind(subject), items = items, key = UnitName("player") .. "|" .. subject }
+        local total = 0
+        for _, item in ipairs(items) do total = total + item.count end
+        mail = { returned = returnedKind(subject), items = items, total = total,
+          key = UnitName("player") .. "|" .. subject }
       end
     end
     if mail then
@@ -53,17 +58,25 @@ local function auctionMails(now)
   return mails
 end
 
--- daysLeft is fixed while the client keeps one list, so an equal value is the same mail however late it is read.
+-- daysLeft is fixed while the client keeps one list, so an equal value soon after is the same mail. A returned
+-- mail only ever holds less than before, and one that left the inbox cannot have become a slightly different one.
 local function claim(seen, mail, claimed, exact)
   local best, bestGap
   for _, entry in ipairs(seen[mail.key] or {}) do
     local gap = math.abs(entry.expiry - mail.expiry)
-    local fits = entry.daysLeft == mail.daysLeft or (not exact and gap <= MATCH_SECONDS)
+    local fits
+    if exact then
+      fits = entry.daysLeft == mail.daysLeft and gap <= SAME_LIST_SECONDS
+    else
+      fits = gap <= MATCH_SECONDS and not entry.gone
+    end
+    if (mail.total or 0) > (entry.total or math.huge) then fits = false end
     if fits and not claimed[entry] and (not bestGap or gap < bestGap) then best, bestGap = entry, gap end
   end
   if not best then return end
   claimed[best] = true
   mail.known = true
+  best.total, best.gone = mail.total, nil
   if exact then return end
   best.daysLeft, best.expiry = mail.daysLeft, mail.expiry
 end
@@ -96,7 +109,9 @@ end
 
 local function remember(seen, mail)
   seen[mail.key] = seen[mail.key] or {}
-  table.insert(seen[mail.key], { expiry = mail.expiry, daysLeft = mail.daysLeft })
+  local entry = { expiry = mail.expiry, daysLeft = mail.daysLeft, total = mail.total }
+  table.insert(seen[mail.key], entry)
+  return entry
 end
 
 local function read()
@@ -112,10 +127,18 @@ local function read()
     end
   end
 
+  -- What the inbox still holds. With all of it listed, a returned mail that is missing has been collected.
+  local shown, total = GetInboxNumItems()
+  local whole = (total or shown) <= shown
+  local attached = {}
+  for i = 1, shown do
+    for _, item in ipairs(attachments(i)) do attached[item.itemID] = (attached[item.itemID] or 0) + item.count end
+  end
+
   local ids, added
   for _, mail in ipairs(mails) do
     if not mail.known and mail.returned then
-      remember(market.seenMail, mail)
+      claimed[remember(market.seenMail, mail)] = true
       for _, item in ipairs(mail.items) do
         ns.Events.fire("AUCTION_RETURNED", item.itemID, item.count, mail.returned)
       end
@@ -133,6 +156,12 @@ local function read()
       end
     end
   end
+  for _, entries in pairs(market.seenMail) do
+    for _, entry in ipairs(entries) do
+      if whole and entry.total and not claimed[entry] then entry.gone = true end
+    end
+  end
+  ns.Events.fire("INBOX_READ", attached, whole)
   if added then ns.Events.fire("DATA_CHANGED") end
 end
 

@@ -10,7 +10,8 @@ local openKey
 local planned, plannedFor
 local counts, announced = {}, nil
 local redrawQueued, moneyMissed, trimQueued = false, false, false
-local posting
+-- Post clicks the auction house has not confirmed yet.
+local posts = {}
 local merchantBuys = {}
 -- Reagents crafted away that the bag counts may not show yet.
 local used = {}
@@ -18,6 +19,10 @@ local MERCHANT_SECONDS = 10
 local MONEY_SECONDS = 5
 -- The game removes goods and reports why in no fixed order, so a paid record waits before it shrinks.
 local TRIM_SECONDS = 3
+-- A purchase whose answer never came is looked for in the mail only after this long.
+local ANSWER_SECONDS = 60
+local LOGIN_SECONDS = 10
+local loginAt = 0
 
 function App.day(t)
   t = t or time()
@@ -82,7 +87,8 @@ end })
 function App.pricing()
   local key, all = App.marketKey(), App.char().holdings
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
-    day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all), invested = ns.Holdings.invested(all),
+    day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
+    invested = ns.Holdings.invested(all, time()),
     money = GetMoney(),
     vendorSeen = App.db.vendorSeen, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
@@ -183,24 +189,121 @@ local function settle()
   for _, records in pairs(App.char().holdings) do ns.Holdings.settle(records, carried, time()) end
 end
 
-local function trim(check)
-  return ns.Holdings.trim(App.char().holdings, carried, check)
+-- Gives back what was unexplained and can now be seen.
+local function match()
+  return ns.Holdings.match(App.char().holdings, holdings(App.marketKey()), App.char().recipes, carried, time())
 end
 
-ns.Events.listen("BUY_DONE", function(itemID, qty, total)
+-- Just after login the counts may all read as nothing before the bags are loaded.
+local function loaded()
+  if C_Container.GetContainerNumSlots(0) == 0 then return false end
+  if GetTime() - loginAt > LOGIN_SECONDS then return true end
+  for _, records in pairs(App.char().holdings) do
+    for itemID in pairs(records) do
+      if carried(itemID) > 0 then return true end
+    end
+  end
+  return false
+end
+
+local function trim()
+  if not loaded() then return false end
+  -- Goods that left right after a post click are listed, whether or not the auction house says so.
+  for _, post in ipairs(posts) do
+    local gone = math.min(post.qty, ns.Holdings.missing(App.char().holdings, post.itemID, carried))
+    if gone > 0 and time() - post.t <= ANSWER_SECONDS then
+      ns.Holdings.post(holdings(post.key), post.itemID, post.before, gone, time())
+    end
+  end
+  posts = {}
+  local gone = ns.Holdings.trim(App.char().holdings, carried, time())
+  return match() or gone
+end
+
+local function record(itemID, qty, total)
   trim()
   ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
+end
+
+-- Confirmed purchases still without an answer. The answer can be lost to a closed window or a reload.
+local function confirming()
+  local char = App.char()
+  char.confirming = char.confirming or {}
+  return char.confirming
+end
+
+local function answered(itemID, qty)
+  local list = confirming()
+  for i = #list, 1, -1 do
+    if list[i].itemID == itemID and list[i].qty == qty then return table.remove(list, i) end
+  end
+end
+
+local function reverse(buy)
+  ns.Holdings.unbuy(holdings(buy.key), buy.itemID, buy.qty, buy.total)
+  counts[buy.itemID] = nil
+  forget()
+end
+
+-- Gold gone as far as the purchase cost means it went through. It is kept a while for the answer to find.
+local function paidFor()
+  local list = confirming()
+  for i = #list, 1, -1 do
+    local buy = list[i]
+    if buy.paid and time() - buy.t > ANSWER_SECONDS then
+      table.remove(list, i)
+    elseif GetMoney() <= buy.money - buy.total then
+      buy.paid = true
+    end
+  end
+end
+
+-- A reload can lose the answer too.
+ns.Events.on("PLAYER_LOGIN", function()
+  loginAt = GetTime()
+  paidFor()
+end)
+
+ns.Events.listen("BUY_CONFIRMED", function(itemID, qty, total)
+  record(itemID, qty, total)
+  local list = confirming()
+  list[#list + 1] = { itemID = itemID, qty = qty, total = total, money = GetMoney(), had = carried(itemID),
+    key = App.marketKey(), t = time() }
+end)
+
+ns.Events.listen("BUY_DONE", function(itemID, qty, total)
+  if not answered(itemID, qty) then record(itemID, qty, total) end
+  forget()
+end)
+
+ns.Events.listen("BUY_REVERSED", function(itemID, qty)
+  local buy = answered(itemID, qty)
+  if buy then reverse(buy) end
+end)
+
+-- With the whole inbox listed, a purchase that is neither there nor in the bags did not happen.
+ns.Events.listen("INBOX_READ", function(attached, whole)
+  paidFor()
+  local list = confirming()
+  for i = #list, 1, -1 do
+    local buy = list[i]
+    if whole and not buy.paid and time() - buy.t > ANSWER_SECONDS then
+      table.remove(list, i)
+      if (attached[buy.itemID] or 0) < buy.qty and carried(buy.itemID) < buy.had + buy.qty then reverse(buy) end
+    end
+  end
 end)
 
 ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds)
-  ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds)
+  ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds, time())
   forget()
 end)
 
 ns.Events.listen("AUCTION_RETURNED", function(itemID, qty, kind)
   ns.Holdings.returned(listedIn(itemID), itemID, qty, kind, carried(itemID), time())
+  match()
   counts[itemID] = nil
   forget()
 end)
@@ -210,19 +313,31 @@ ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
   forget()
 end)
 
+ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
+  ns.Holdings.boughtBack(App.char().holdings, itemID, qty)
+  forget()
+end)
+
 -- The created event names no item, so the post call is remembered for it.
 local function post(location, _, qty)
-  posting = { itemID = C_Item.GetItemID(location), qty = qty }
+  local itemID, key = C_Item.GetItemID(location), App.marketKey()
+  local entry = holdings(key)[itemID]
+  local before = entry and entry.listed or 0
+  for _, earlier in ipairs(posts) do
+    if earlier.itemID == itemID then before = before + earlier.qty end
+  end
+  posts[#posts + 1] = { itemID = itemID, qty = qty, key = key, before = before, t = time() }
 end
 
 hooksecurefunc(C_AuctionHouse, "PostItem", post)
 hooksecurefunc(C_AuctionHouse, "PostCommodity", post)
 
 ns.Events.on("AUCTION_HOUSE_AUCTION_CREATED", function()
-  if not posting then return end
-  ns.Items.get(posting.itemID)
-  ns.Holdings.post(holdings(App.marketKey()), posting.itemID, posting.qty, time())
-  posting = nil
+  local confirmed = table.remove(posts, 1)
+  if not confirmed then return end
+  ns.Items.get(confirmed.itemID)
+  ns.Holdings.post(holdings(confirmed.key), confirmed.itemID, confirmed.before, confirmed.qty, time())
+  match()
   changed()
 end)
 
@@ -236,15 +351,17 @@ ns.Events.on("OWNED_AUCTIONS_UPDATED", function()
   end
   local records, raised = holdings(App.marketKey()), false
   for itemID, qty in pairs(active) do raised = ns.Holdings.seen(records, itemID, qty, time()) or raised end
-  if raised then changed() end
+  if not raised then return end
+  match()
+  changed()
 end)
 
 ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
-  if unit ~= "player" or ns.Events.secret(spellID) then return end
+  if ns.Events.secret(unit) or unit ~= "player" or ns.Events.secret(spellID) then return end
   local recipe = App.char().recipes[spellID]
   if not recipe then return end
   ns.Holdings.craft(App.char().holdings, holdings(App.marketKey()), recipe,
-    function(itemID) return carried(itemID) - (used[itemID] or 0) end)
+    function(itemID) return carried(itemID) - (used[itemID] or 0) end, time())
   for _, reagent in ipairs(recipe.reagents) do used[reagent[1]] = (used[reagent[1]] or 0) + reagent[2] end
   forget()
 end)
@@ -265,7 +382,7 @@ local function confirmMerchantBuys()
     if not paid and GetTime() - buy.t <= MERCHANT_SECONDS then return end
     table.remove(merchantBuys, 1)
     if paid then
-      ns.Holdings.add(holdings(App.marketKey()), buy.itemID, buy.qty, buy.cost)
+      ns.Holdings.add(holdings(App.marketKey()), buy.itemID, buy.qty, buy.cost, time())
       for _, later in ipairs(merchantBuys) do later.money = later.money - buy.cost end
       forget()
     end
@@ -274,9 +391,12 @@ end
 
 ns.Events.on("BAG_UPDATE_DELAYED", function()
   used = {}
-  settle()
-  ns.Holdings.assume(App.char().holdings, holdings(App.marketKey()), ns.VendorGoods, carried)
-  if not trimQueued and trim(true) then
+  if loaded() then
+    settle()
+    if match() then forget() end
+  end
+  ns.Holdings.assume(App.char().holdings, holdings(App.marketKey()), ns.VendorGoods, carried, time())
+  if not trimQueued and loaded() and ns.Holdings.over(App.char().holdings, carried) then
     trimQueued = true
     C_Timer.After(TRIM_SECONDS, function()
       trimQueued = false
@@ -299,6 +419,7 @@ end)
 -- One redraw covers a few seconds of them; a closed one catches up when it opens.
 ns.Events.on("PLAYER_MONEY", function()
   confirmMerchantBuys()
+  paidFor()
   forget()
   if not ns.Scanner.isOpen() then
     moneyMissed = true

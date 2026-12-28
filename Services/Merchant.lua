@@ -42,6 +42,12 @@ local function checkSales()
   if changed then ns.Events.fire("DATA_CHANGED") end
 end
 
+hooksecurefunc("BuybackItem", function(index)
+  local itemID = C_MerchantFrame.GetBuybackItemID(index)
+  local _, _, _, quantity = GetBuybackItemInfo(index)
+  if itemID and quantity then ns.Events.fire("VENDOR_RETURNED", itemID, quantity) end
+end)
+
 -- The client marks bag items no vendor will take.
 local function checkBags()
   local changed = false

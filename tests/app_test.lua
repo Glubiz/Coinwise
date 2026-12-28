@@ -271,6 +271,8 @@ test("the paid record shrinks with the stock and never outlives it", function()
   eq(paid(ns), { qty = 4, unit = 500 })
   local P = ns.App.pricing()
   eq(P:ownedValue(1, 4), 2000)
+  -- Past the days a vanished unit is still counted.
+  m.advance(4 * 86400)
   m.bags[1] = 10
   bags(m)
   P = ns.App.pricing()

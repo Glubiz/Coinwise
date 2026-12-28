@@ -28,7 +28,7 @@ local function fail(text, unknown)
 end
 
 -- Call only from OnClick: starting a purchase needs a hardware event.
-function Buyer.start(itemID, qty, maxUnit)
+function Buyer.start(itemID, qty, maxUnit, check)
   if not ns.Scanner.isOpen() then return refuse(itemID, "Open the auction house first.") end
   if pending and GetTime() - pending.at < EXPIRE_SECONDS then
     return refuse(itemID, "Finish or cancel the waiting purchase first.")
@@ -36,7 +36,7 @@ function Buyer.start(itemID, qty, maxUnit)
   if ns.Items.commodity(itemID) == false then
     return refuse(itemID, "This item is sold one auction at a time. Open it in the auction house.")
   end
-  pending = { itemID = itemID, qty = qty, maxUnit = maxUnit, at = GetTime() }
+  pending = { itemID = itemID, qty = qty, maxUnit = maxUnit, check = check, at = GetTime() }
   call("StartCommoditiesPurchase", itemID, qty)
   return true
 end
@@ -57,7 +57,9 @@ function Buyer.confirm(total)
   end
   pending.confirming = true
   pending.at = GetTime()
-  call("ConfirmCommoditiesPurchase", pending.itemID, pending.qty)
+  local itemID, qty = pending.itemID, pending.qty
+  ns.Events.fire("BUY_CONFIRMED", itemID, qty, total)
+  call("ConfirmCommoditiesPurchase", itemID, qty)
   return true
 end
 
@@ -97,6 +99,7 @@ hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qt
   -- Without a quote the cost is taken to be today's price, so the units are never free.
   native = { itemID = itemID, qty = qty, total = quoted or low * qty }
   quoted = nil
+  ns.Events.fire("BUY_CONFIRMED", itemID, qty, native.total)
 end)
 
 ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
@@ -113,6 +116,13 @@ ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
   if total > GetMoney() then
     call("CancelCommoditiesPurchase")
     return fail(NO_GOLD)
+  end
+  local why = pending.check and pending.check(total)
+  if why then
+    pending = nil
+    call("CancelCommoditiesPurchase")
+    ns.Events.fire("BUY_QUOTE", itemID, total, false, why)
+    return
   end
   pending.total = total
   ns.Events.fire("BUY_QUOTE", itemID, total, true)
@@ -147,7 +157,9 @@ ns.Events.on("COMMODITY_PURCHASE_SUCCEEDED", function()
 end)
 
 ns.Events.on("COMMODITY_PURCHASE_FAILED", function()
+  local failed = pending and pending.confirming and pending or native
   native = nil
+  if failed then ns.Events.fire("BUY_REVERSED", failed.itemID, failed.qty) end
   if not pending or not pending.confirming then return end
   fail("The purchase did not go through. The price probably changed.")
 end)

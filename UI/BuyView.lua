@@ -93,7 +93,9 @@ local function clickMain()
     end
     buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting",
       item = item, money = w.cash }
-    local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit)
+    local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit, function(total)
+      return ns.Deals.quoted(ns.App.pricing(), item.play, item.buy, total)
+    end)
     if not ok then buying, w.message = {}, text end
   end
   request()
@@ -332,11 +334,13 @@ end
 local LIMITS = { [ns.Deals.NO_GOLD] = true, [ns.Deals.RISKY] = true, [ns.Deals.HALF] = true,
   [ns.Deals.NEAR_HALF] = true }
 
--- A proven vendor sale carries no risk, so it has nothing to say.
-local function lossWarning(P, play)
-  if not play.risk or not P.money or play.cash * 100 <= P.money * BIG_PERCENT then return nil end
-  return "If nothing sells, you lose up to " .. Theme.money(play.cash) .. " (" ..
-    math.floor(play.cash * 100 / P.money + 0.5) .. "% of your gold)."
+-- A proven vendor sale carries no risk, so it has nothing to say. A quoted total replaces the planned one.
+local function lossWarning(P, item)
+  local play, cash = item.play, item.play.cash
+  if buying.stage == "quoted" and buying.key == item.key then cash = cash - item.buy.cost + buying.total end
+  if not play.risk or not P.money or cash * 100 <= P.money * BIG_PERCENT then return nil end
+  return "If nothing sells, you lose up to " .. Theme.money(cash) .. " (" ..
+    math.floor(cash * 100 / P.money + 0.5) .. "% of your gold)."
 end
 
 local function drawDetail(P, item)
@@ -379,7 +383,7 @@ local function drawDetail(P, item)
   local statusTop = w.detailHeight - 74 - (said and math.max(18, w.status:GetStringHeight()) or 0)
   local mailTop = statusTop
   if w.mail:IsShown() then mailTop = statusTop - (said and 6 or 0) - math.max(34, w.mail:GetStringHeight()) end
-  local loss = lossWarning(P, play)
+  local loss = lossWarning(P, item)
   w.loss:SetShown(loss ~= nil)
   w.loss:SetText(loss or "")
   local lossTop = mailTop
@@ -492,10 +496,13 @@ local function quoteFor(itemID)
   return buying.itemID == itemID and (buying.stage == "waiting" or buying.stage == "quoted")
 end
 
-ns.Events.listen("BUY_QUOTE", function(itemID, total, ok)
+ns.Events.listen("BUY_QUOTE", function(itemID, total, ok, why)
   if not quoteFor(itemID) then return end
   if ok then
     buying.stage, buying.total = "quoted", total
+  elseif why then
+    w.message = "Refused. " .. why .. " Nothing was bought. Scan again for a new plan."
+    buying = {}
   else
     w.message = "Refused. The price is now " .. Theme.money(total) .. " for " .. buying.qty ..
       ", above the limit of " .. Theme.money(buying.maxUnit) .. " each. Nothing was bought."
