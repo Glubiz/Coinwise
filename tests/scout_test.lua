@@ -117,10 +117,16 @@ test("merchant stock limits the plan", function()
   eq(f.why:find("Stock is limited to 3", 1, true) ~= nil, true)
 end)
 
+local function known(w, id)
+  local claim = w.items[id].vendor
+  w.db.vendorSeen[id], w.db.vendorSold[id] = claim, { t = h.NOW, claim = claim }
+end
+
 -- Five creatures worth 100c a corpse and a sixth worth `rich`.
 local function mobWorld(rich, corpses, others)
   local w = h.world()
   w.items[1] = { name = "Hide", vendor = 1 }
+  known(w, 1)
   local observed = {}
   for i = 1, others or 4 do observed[i] = observedMob({ [1] = 3000 }) end
   observed[9] = observedMob({ [1] = rich * (corpses or 30) }, corpses)
@@ -190,6 +196,8 @@ test("the real starter list hides its own troll but not a Runecloth neighbour", 
   extra.farms = starters
   w.items[14047] = { name = "Runecloth", vendor = 400 }
   w.items[12804] = { name = "Powerful Mojo", vendor = 400 }
+  known(w, 14047)
+  known(w, 12804)
   local troll = observedMob({ [14047] = 30, [12804] = 30, [1] = 27000 })
   troll.name, troll.zone = "Mossflayer Troll", "Eastern Plaguelands"
   local other = observedMob({ [14047] = 30, [1] = 27000 })
@@ -203,6 +211,7 @@ end)
 test("mob ignores loot over 1g seen under three times", function()
   local w, extra = mobWorld(100)
   w.items[2] = { vendor = 20000 }
+  known(w, 2)
   extra.observed[9].loot[2] = 2
   eq(ofKind(find(w, extra), "mob"), {})
   extra.observed[9].loot[2] = 3

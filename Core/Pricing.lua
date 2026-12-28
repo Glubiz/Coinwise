@@ -16,12 +16,18 @@ Pricing.RISK_PERCENT, Pricing.TEST_PERCENT = 10, 1
 Pricing.INVESTED_PERCENT = 50
 -- One or two listings can ask anything, so they do not make a price.
 local MARKET_QTY = 3
+-- How long a sale to a vendor vouches for its price.
+local PROOF_SECONDS = 7 * 86400
+-- A price this far from the last week's is a moved market, until this many newer days are scanned. A fall counts
+-- only when it reaches this share of what is normally listed.
+local MOVED, MOVED_DAYS, MOVED_WAIT, MOVED_DEPTH = 0.3, 7, 3, 0.25
 -- Bind on pickup and quest items (retail Enum.ItemBind values, unverified in game).
 local BOUND = { [1] = true, [4] = true }
 
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
+    proofs = context.vendorSold or {},
     invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {} }, Pricing)
 end
 
@@ -108,7 +114,81 @@ end
 -- The game's sell price is only a claim: proven means this account has sold the item to a vendor.
 -- seen holds what was observed, per unit, and 0 for a refusal.
 function Pricing:vendorProven(id)
-  return (self.seen[id] or 0) > 0
+  return (self.seen[id] or 0) > 0 and not self:vendorStale(id)
+end
+
+-- Why an earlier sale to a vendor no longer proves the price; nil when it does or there was none.
+function Pricing:vendorStale(id)
+  if (self.seen[id] or 0) <= 0 then return nil end
+  local sale, item = self.proofs[id], self.items[id]
+  if not sale then return "You sold this to a vendor before, on an unknown day. Sell one again first." end
+  local age = self.now - sale.t
+  if age > PROOF_SECONDS then
+    return "You last sold this to a vendor " .. math.floor(age / 86400) .. " days ago. Sell one again first."
+  end
+  if not sale.claim or not item or item.vendor ~= sale.claim then
+    return "The game's vendor price changed since you sold this. Sell one again first."
+  end
+end
+
+-- The price of the nth cheapest unit; nil when the listings held do not reach it.
+local function unitPrice(tiers, n)
+  local qty = 0
+  for _, tier in ipairs(tiers) do
+    qty = qty + tier[2]
+    if qty >= n then return tier[1] end
+  end
+end
+
+-- How deep a fall must reach to move a market; nil when no scan says how many are normally listed.
+local function fallDepth(market, id, day)
+  local normal = ns.Stats.median(ns.History.values(market.history, id, day - ns.History.DAYS + 1, day, "qty"))
+  if not normal then return nil end
+  return math.max(MARKET_QTY, math.ceil(normal * MOVED_DEPTH))
+end
+
+local function newerDays(market, id, mark, day)
+  return (ns.History.tally(market.history, id, mark.day + 1, day, "low", 0))
+end
+
+-- Call with each fresh price from the game, before it is added to the history.
+function Pricing.watch(market, id, day, tiers)
+  -- The third unit, so that a listing or two cannot move a market.
+  local price = unitPrice(tiers, MARKET_QTY)
+  if not price then return end
+  local usual = ns.Stats.median(ns.History.values(market.history, id, day - MOVED_DAYS + 1, day, "low"))
+  if usual and usual - price > usual * MOVED then
+    local depth = fallDepth(market, id, day)
+    price = depth and unitPrice(tiers, depth)
+    if not price then return end
+  end
+  local mark = market.moved and market.moved[id]
+  if mark and newerDays(market, id, mark, day) < MOVED_WAIT and math.abs(price - mark.price) <= mark.price * MOVED then
+    return
+  end
+  if not usual or math.abs(price - usual) <= usual * MOVED then return end
+  market.moved = market.moved or {}
+  market.moved[id] = { day = day, price = price }
+end
+
+-- True while the usual price says nothing about an item.
+function Pricing:moved(id)
+  local mark = self.market.moved and self.market.moved[id]
+  return mark ~= nil and newerDays(self.market, id, mark, self.day) < MOVED_WAIT
+end
+
+-- Resale also waits when a fall cannot be ruled out: a few cheap units over normal ones are a bargain.
+function Pricing:resalePaused(id)
+  if self:moved(id) then return true end
+  local latest = self.market.latest[id]
+  if not latest or not latest.tiers[1] then return false end
+  local usual = ns.Stats.median(ns.History.values(self.market.history, id, self.day - MOVED_DAYS, self.day - 1, "low"))
+  if not usual then return true end
+  local lowest = usual * (1 - MOVED)
+  if latest.tiers[1][1] >= lowest then return false end
+  local depth = fallDepth(self.market, id, self.day)
+  local deep = depth and unitPrice(latest.tiers, depth)
+  return not deep or deep < lowest
 end
 
 function Pricing:vendorRefused(id)
@@ -216,7 +296,8 @@ end
 
 -- The sale your own units would have made, and never nothing.
 function Pricing:saleValue(id, qty)
-  local vendor = self:vendorFloor(id) * qty
+  -- A cost, not an income, so an old vendor sale still counts: dearer materials are the cautious side.
+  local vendor = (self.seen[id] or 0) > 0 and self:vendor(id) * qty or 0
   local unit = self:sell(id)
   if not unit then
     -- One absurd listing must not set the value, so the usual price caps it.

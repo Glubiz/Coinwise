@@ -41,12 +41,18 @@ function Session:seconds(t)
 end
 
 function Session:stats(P, t)
-  local value = self.coin
-  for itemID, qty in pairs(self.items) do value = value + qty * ns.Farms.value(P, itemID) end
+  local loot, unpriced = 0, 0
+  for itemID, qty in pairs(self.items) do
+    local each = ns.Farms.value(P, itemID)
+    loot = loot + qty * each
+    if each == 0 then unpriced = unpriced + 1 end
+  end
+  local value = self.coin + loot
   local seconds = self:seconds(t)
   local gph = 0
   if seconds > 0 then gph = math.floor(value * 3600 / seconds) end
-  return { seconds = seconds, value = math.floor(value), gph = gph, kills = self.kills }
+  return { seconds = seconds, value = math.floor(value), gph = gph, kills = self.kills, coin = self.coin,
+    loot = math.floor(loot), unpriced = unpriced }
 end
 
 function Session:store(farms, t)

@@ -65,13 +65,16 @@ function h.world()
   w.market = w.ns.DB.market(w.db, "test")
   w.items = w.db.items
   w.P = w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW,
-    vendorSeen = w.db.vendorSeen })
+    vendorSeen = w.db.vendorSeen, vendorSold = w.db.vendorSold })
 
   function w.put(id, spec)
     w.items[id] = { name = spec.name or ("Thing " .. id), vendor = spec.vendor, bind = spec.bind, stack = spec.stack,
       commodity = spec.commodity }
     -- proven: a vendor has paid this account the price.
-    if spec.proven then w.db.vendorSeen[id] = spec.vendor end
+    if spec.proven then
+      w.db.vendorSeen[id] = spec.vendor
+      w.db.vendorSold[id] = { t = h.NOW, claim = spec.vendor }
+    end
     if spec.tiers then
       local qty = 0
       for _, tier in ipairs(spec.tiers) do qty = qty + tier[2] end

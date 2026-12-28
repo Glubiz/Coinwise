@@ -16,6 +16,7 @@ local money = ns.Format.money
 
 -- Auction price Scout is willing to build on: several days of it and a real market.
 local function price(P, itemID)
+  if P:moved(itemID) then return nil end
   local usual = P:usual(itemID)
   if not usual or usual.n < TRUST_DAYS then return nil end
   return P:sell(itemID)
@@ -255,7 +256,7 @@ local function corpseValue(a, mob)
   for _, itemID in ipairs(ns.Stats.sortedKeys(mob.loot)) do
     local count = mob.loot[itemID]
     local unit = price(a.P, itemID)
-    local value = a.P:vendor(itemID) or 0
+    local value = a.P:vendorFloor(itemID)
     if unit then value = math.max(value, a.P:net(itemID, unit, 1)) end
     if count >= RARE_SEEN or value <= RARE_VALUE then
       total = total + count * value

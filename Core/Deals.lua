@@ -14,6 +14,9 @@ Deals.FLIP_BELOW, Deals.FLIP_DAYS = 0.75, 5
 Deals.MIN_RETURN = 10
 -- Percent above the planned cost a quoted total may be.
 Deals.QUOTE_PERCENT = 5
+-- How long the price of one item, asked for by itself, allows a purchase.
+Deals.CHECK_SECONDS = 600
+Deals.MOVED = "The price has moved a lot. Waiting for new data."
 Deals.NO_GOLD = "That is all your gold pays for."
 Deals.RISKY = "Limited to " .. ns.Pricing.RISK_PERCENT .. "% of your gold until you have sold this yourself."
 Deals.SELL_FIRST = "You have one. Sell it to a vendor before getting more."
@@ -85,6 +88,9 @@ local function play(P, fields)
   fields.low = math.floor(fields.gph * (1 - spread))
   fields.high = math.floor(fields.gph * (1 + spread))
   fields.sure = fields.sure or Deals.sure(P, fields.itemID, fields.confidence)
+  if fields.confidence ~= "vendor" and fields.confidence ~= "listing" and P:moved(fields.itemID) then
+    fields.sure = Deals.MOVED
+  end
   fields.id = fields.kind .. ":" .. (fields.recipeID or fields.itemID)
   return fields
 end
@@ -278,7 +284,7 @@ function Deals.craftVendor(P, recipe, opts)
   return craftPlay(P, recipe, "craftvendor", crafts, basket, {
     gain = worth - basket.cost, confidence = "vendor", limitWhy = limitWhy, test = test or nil,
     sum = { vendorRow(P, itemID, price, worth) },
-    reason = test and claimReason(price) or "A vendor pays more than the materials cost.",
+    reason = test and (P:vendorStale(itemID) or claimReason(price)) or "A vendor pays more than the materials cost.",
   })
 end
 
@@ -317,6 +323,7 @@ function Deals.flip(P, itemID)
   if not low or not P:mayReach(itemID, low / Deals.FLIP_BELOW, Deals.FLIP_DAYS) then return nil end
   local usual = P:usual(itemID)
   if low > Deals.FLIP_BELOW * usual.mid or not P:sell(itemID) then return nil end
+  if P:resalePaused(itemID) then return nil, Deals.MOVED end
 
   local tiers = P.market.latest[itemID].tiers
   local demand = P:wanted(itemID)
@@ -409,9 +416,42 @@ function Deals.vendorFlip(P, itemID)
     confidence = "listing", cash = cost, cost = cost, limitWhy = limitWhy,
     risk = test and { units = qty, cash = cost, sunk = 0 } or nil,
     title = title,
-    reason = test and claimReason(price) or "Listed below the " .. money(price) .. " a vendor pays.",
+    reason = test and (P:vendorStale(itemID) or claimReason(price)) or "Listed below the " .. money(price) .. " a vendor pays.",
     sum = { vendorRow(P, itemID, price, price * qty),
       { label = "Purchase", copper = -cost } },
     buys = { { itemID = itemID, qty = qty, cost = cost, maxUnit = maxUnit } },
   })
+end
+
+-- What must be priced before buying for a play: what it buys, and what it sells at auction.
+function Deals.checks(play)
+  local ids, seen = {}, {}
+  local function add(itemID)
+    if not seen[itemID] then ids[#ids + 1] = itemID end
+    seen[itemID] = true
+  end
+  for _, buy in ipairs(play.buys) do add(buy.itemID) end
+  if play.confidence ~= "vendor" and play.confidence ~= "listing" then add(play.itemID) end
+  return ids
+end
+
+-- The ones without a recent price of their own.
+function Deals.stale(P, play)
+  local ids = {}
+  for _, itemID in ipairs(Deals.checks(play)) do
+    local latest = P.market.latest[itemID]
+    if not latest or not latest.checked or P.now - latest.checked > Deals.CHECK_SECONDS then ids[#ids + 1] = itemID end
+  end
+  return ids
+end
+
+-- Why a play is gone after its prices were checked.
+function Deals.gone(P, play)
+  for _, itemID in ipairs(Deals.checks(play)) do
+    if not P:low(itemID) then return P:name(itemID) .. " is not listed now, so this no longer pays." end
+  end
+  local why
+  if play.kind == "flip" then why = select(2, Deals.flip(P, play.itemID)) end
+  if play.kind == "vendorflip" then why = select(2, Deals.vendorFlip(P, play.itemID)) end
+  return why or "At the new prices this no longer pays within your limits."
 end

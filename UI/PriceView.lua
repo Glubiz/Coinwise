@@ -48,7 +48,7 @@ local function analyse(P)
       local usual = ns.History.usual(series)
       if usual then
         items[#items + 1] = { key = itemID, series = series, usual = usual,
-          pattern = ns.Patterns.analyse(series, P.day, P:proven(itemID)) }
+          pattern = ns.Patterns.analyse(series, P.day, P:proven(itemID), P:moved(itemID)) }
       end
     end
   end
@@ -246,7 +246,7 @@ local function build(page, width, height, request)
     row.icon:SetItem(item.key)
     row.name:SetText(Theme.name(ns.App.pricing(), item.key))
     Theme.nameColor(row.name, item.key)
-    row.pattern:SetText(item.pattern.reason and "Thin market" or LABEL[item.pattern.kind])
+    row.pattern:SetText(item.pattern.moved and "Price moved" or item.pattern.reason and "Thin market" or LABEL[item.pattern.kind])
     row.verdict:SetText(item.pattern.verdict)
     local tall = row.name:GetStringHeight()
     local top = math.floor((68 - tall - 20) / 2)

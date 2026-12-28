@@ -48,6 +48,7 @@ end
 
 test("a sale proves the price paid per unit, and the newest observation wins", function()
   local ns, m = ready()
+  m.itemInfo[5530] = { name = "Thing", vendor = 100 }
   m.fire("MERCHANT_SHOW")
   sell(m, 5530, 500, 5)
   eq({ ns.App.db.vendorSeen[5530], ns.App.pricing():vendor(5530), #m.messages.DATA_CHANGED }, { 100, 100, 1 })

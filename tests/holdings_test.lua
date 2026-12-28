@@ -318,6 +318,7 @@ test("at most half your gold goes into unsold goods, over all items, and a begun
   eq(ns.App.pricing():fits(2, 1, 0, 0, true), true)
   put(4, { { 100, 50 } })
   ns.App.db.items[4].vendor, ns.App.db.vendorSeen[4] = 200, 200
+  ns.App.db.vendorSold[4] = { t = time(), claim = 200 }
   eq(ns.Deals.vendorFlip(ns.App.pricing(), 4).qty, 50)
 end)
 

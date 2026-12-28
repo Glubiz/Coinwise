@@ -5,11 +5,14 @@ ns.Scanner = Scanner
 
 local COOLDOWN, ANSWER_SECONDS, TRIES = 900, 75, 3
 local BUDGET_MS, SETTLE_SECONDS, TIERS = 7, 1, 6
+local CHECK_ANSWER_SECONDS = 15
 
 local frame = CreateFrame("Frame")
 local open, scan, lastList = false, nil, nil
 local lastSent, lastDone = 0, 0
 local wanted = {}
+-- The price check in progress: {ids, i, sent, more, deadline}.
+local checker, checking = CreateFrame("Frame"), nil
 
 local function addTier(tiers, unit, qty)
   for i, tier in ipairs(tiers) do
@@ -101,6 +104,7 @@ local function finish()
   local market = ns.DB.market(db, scan.key)
   market.latest = scan.items
   for itemID, entry in pairs(scan.items) do
+    ns.Pricing.watch(market, itemID, day, entry.tiers)
     if entry.tiers[1] then ns.History.record(market.history, itemID, day, entry.tiers[1][1], entry.qty) end
   end
   market.lastScan = time()
@@ -167,9 +171,55 @@ ns.Events.on("REPLICATE_ITEM_LIST_UPDATE", function()
   scan.changed, scan.t = GetTime(), time()
 end)
 
-ns.Events.on("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
+function Scanner.cancelCheck()
+  checking = nil
+  checker:SetScript("OnUpdate", nil)
+end
+
+local function failCheck(text)
+  Scanner.cancelCheck()
+  ns.Events.fire("CHECK_FAILED", text .. " Nothing was bought.")
+end
+
+local function nextCheck()
+  checking.i, checking.sent, checking.more = checking.i + 1, false, false
+  if not checking.ids[checking.i] then
+    Scanner.cancelCheck()
+    return ns.Events.fire("CHECK_DONE")
+  end
+  checking.deadline = GetTime() + CHECK_ANSWER_SECONDS
+  ns.Events.fire("CHECK_PROGRESS", checking.i, #checking.ids)
+end
+
+local function updateCheck()
+  if scan then return failCheck("A scan started, so the check stopped.") end
+  if GetTime() > checking.deadline then
+    return failCheck(checking.sent and "The auction house did not send all the prices. Check again."
+      or "The auction house is busy. Check again.")
+  end
+  local itemID = checking.ids[checking.i]
+  if not checking.sent then
+    if Scanner.live(itemID) then
+      checking.sent, checking.deadline = true, GetTime() + CHECK_ANSWER_SECONDS
+    end
+  elseif checking.more and ready() then
+    checking.more, lastSent = false, GetTime()
+    C_AuctionHouse.RequestMoreCommoditySearchResults(itemID)
+  end
+end
+
+-- Asks for the price of each item in turn. CHECK_DONE follows only when every list arrived whole.
+function Scanner.check(ids)
+  if not open then return false, "Open the auction house first." end
+  if scan then return false, "Wait for the scan to finish." end
+  checking = { ids = ids, i = 0 }
+  checker:SetScript("OnUpdate", updateCheck)
+  nextCheck()
+  return true
+end
+
+local function searched(itemID)
   if not wanted[itemID] then return end
-  wanted[itemID] = nil
   local tiers, qty, mine = {}, 0, 0
   for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) do
     local row = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
@@ -181,13 +231,30 @@ ns.Events.on("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
     end
   end
   local latest = ns.DB.market(ns.App.db, ns.App.marketKey()).latest
-  if not C_AuctionHouse.HasFullCommoditySearchResults(itemID) and latest[itemID] then
-    qty = math.max(qty, latest[itemID].qty)
-    mine = math.max(mine, latest[itemID].mine or 0)
+  local full, before = C_AuctionHouse.HasFullCommoditySearchResults(itemID), latest[itemID]
+  local current = checking ~= nil and checking.sent and checking.ids[checking.i] == itemID
+  if current and not full then
+    checking.more, checking.deadline = true, GetTime() + CHECK_ANSWER_SECONDS
+  else
+    wanted[itemID] = nil
   end
-  latest[itemID] = { t = time(), qty = qty, tiers = tiers, mine = mine > 0 and mine or nil }
+  -- Part of a list never replaces a whole one that still allows a purchase.
+  if not full and not current and before and before.checked and time() - before.checked <= ns.Deals.CHECK_SECONDS then
+    return
+  end
+  if not full and before then
+    qty = math.max(qty, before.qty)
+    mine = math.max(mine, before.mine or 0)
+  end
+  latest[itemID] = { t = time(), checked = full and time() or nil, qty = qty, tiers = tiers,
+    mine = mine > 0 and mine or nil }
+  ns.Pricing.watch(ns.DB.market(ns.App.db, ns.App.marketKey()), itemID, ns.App.day(), tiers)
   ns.Events.fire("LIVE_PRICE", itemID)
-end)
+  if current and full then nextCheck() end
+end
+
+ns.Events.on("COMMODITY_SEARCH_RESULTS_UPDATED", searched)
+ns.Events.on("COMMODITY_SEARCH_RESULTS_ADDED", searched)
 
 ns.Events.on("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", function() lastSent = GetTime() end)
 
@@ -196,5 +263,6 @@ ns.Events.on("AUCTION_HOUSE_SHOW", function() open = true end)
 ns.Events.on("AUCTION_HOUSE_CLOSED", function()
   open = false
   wanted = {}
+  if checking then failCheck("The auction house closed before all prices were checked.") end
   if scan then fail("Scan stopped: the auction house closed. Nothing was saved.") end
 end)

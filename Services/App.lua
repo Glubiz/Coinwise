@@ -90,7 +90,7 @@ function App.pricing()
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
     money = GetMoney(),
-    vendorSeen = App.db.vendorSeen, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
+    vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
 function App.context(minutes)
@@ -128,7 +128,7 @@ end
 local function reminderText(P, itemID, reminder)
   local name = P:name(itemID)
   if reminder.weekday then
-    if reminder.weekday ~= ns.History.weekday(P.day) then return nil end
+    if P:moved(itemID) or reminder.weekday ~= ns.History.weekday(P.day) then return nil end
     return "today is the day you chose for " .. name .. "."
   end
   local low = P:low(itemID)

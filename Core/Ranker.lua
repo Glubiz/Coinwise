@@ -139,6 +139,7 @@ local function whySkip(P, itemID, flipWhy, vendorWhy)
   local low = P:low(itemID)
   if not low then return "Not listed right now." end
   if vendorWhy then return vendorWhy end
+  if P:moved(itemID) then return ns.Deals.MOVED end
   if not P:commodity(itemID) then return "Gear variants share one price, so it is not flipped." end
   local usual = P:usual(itemID)
   local days = usual and usual.n or 0
