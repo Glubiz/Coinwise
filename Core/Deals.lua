@@ -149,6 +149,7 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
   fields.town, fields.buys = true, basket.buys
   fields.cash = basket.cost - basket.ownedCost
+  fields.owned, fields.ownedCost, fields.vendorCost = basket.owned, basket.ownedCost, basket.vendorCost
   if fields.confidence == "vendor" and #basket.buys > 0 then
     fields.sure = "Certain sale: vendors always pay this. The material listings may be gone."
   end

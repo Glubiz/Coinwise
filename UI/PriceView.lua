@@ -2,9 +2,12 @@ local _, ns = ...
 
 local Theme = ns.Theme
 
-local PAD, DAYS, CHART_DAYS, MARKETS = 20, 35, 28, 200
-local PLOT_HEIGHT, AXIS, PLOT_TOP = 148, 76, 128
+local PAD, DAYS, CHART_DAYS, MARKETS = 18, 35, 28, 200
+local PLOT_HEIGHT, AXIS, PLOT_TOP = 104, 88, 34
+local CHART_HEIGHT, WEEK_HEIGHT = 184, 138
 local NEEDED = 5
+-- The middle line of the weekday bars and the longest bar on either side of it.
+local ZERO, LONGEST = 50, 31
 local DAY_NAMES = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 local ORDER = { ["Buy now"] = 1, ["Sell yours"] = 2, ["Hold yours"] = 3, Wait = 4, ["No edge"] = 5, Learning = 6 }
 local LABEL = { drop = "Sudden drop", spike = "Short spike", weekly = "Weekly swing", climb = "Climbing",
@@ -67,31 +70,24 @@ local function percent(part)
   return math.floor(part * 100 + 0.5) .. "%"
 end
 
-local function story(name, item)
+-- What the history shows: a short finding and what it means.
+local function story(item)
   local p, usual = item.pattern, item.usual
-  if p.reason then return "No verdict for " .. name, p.reason end
+  local money = Theme.money(usual.mid)
+  if p.reason then return "No verdict.", p.reason end
   if p.kind == "drop" then
-    return name .. " dropped " .. percent(p.strength),
-      "Today's lowest price is well under the usual " .. ns.Format.money(usual.mid) .. "."
+    return "Dropped " .. percent(p.strength) .. ".", "Today's lowest price is well under the usual " .. money .. "."
   end
   if p.kind == "spike" then
-    return name .. " is " .. percent(p.strength) .. " above usual",
-      "Today's lowest price is well over the usual " .. ns.Format.money(usual.mid) .. "."
+    return percent(p.strength) .. " above usual.", "Today's lowest price is well over the usual " .. money .. "."
   end
   if p.kind == "weekly" then
-    return name .. " is usually cheapest on " .. DAY_NAMES[p.buyDay],
-      "In your scans the price tends to be highest on " .. DAY_NAMES[p.sellDay] .. "."
+    return "Usually cheapest on " .. DAY_NAMES[p.buyDay] .. ".", "Tends to be dearest on " .. DAY_NAMES[p.sellDay] .. "."
   end
-  if p.kind == "climb" then
-    return name .. " has been climbing", "It may keep rising or fall back. The history cannot tell which."
-  end
-  if p.kind == "fall" then
-    return name .. " has been falling", "It may keep falling or recover. The history cannot tell which."
-  end
-  if p.kind == "steady" then
-    return name .. " shows no clear pattern", "Nothing here suggests waiting or hurrying."
-  end
-  return "Still learning " .. name, "Coinwise needs " .. daysNeeded(usual.n) .. " before it names a pattern."
+  if p.kind == "climb" then return "Has been climbing.", "It may keep rising or fall back; the history cannot tell." end
+  if p.kind == "fall" then return "Has been falling.", "It may keep falling or recover; the history cannot tell." end
+  if p.kind == "steady" then return "No clear pattern.", "Nothing here suggests waiting or hurrying." end
+  return "Still learning.", "Needs " .. daysNeeded(usual.n) .. " before a pattern is named."
 end
 
 local function proof(p)
@@ -108,7 +104,7 @@ end
 -- What to do, and the reminder that goes with it.
 local function advice(item)
   local p, usual = item.pattern, item.usual
-  local money = ns.Format.money
+  local money = Theme.money
   if p.reason then return "Do not act on this price." end
   if p.kind == "drop" then
     return "Buy near " .. money(p.buyAt) .. ". The usual price is " .. money(p.sellAt) .. ".", { above = p.sellAt }
@@ -132,8 +128,8 @@ local function reminderLabel(itemID, reminder)
   if ns.App.db.reminders[itemID] then return "Remove reminder" end
   if not reminder then return "No reminder yet" end
   if reminder.weekday then return "Remind me on " .. DAY_NAMES[reminder.weekday] end
-  if reminder.below then return "Alert me at " .. ns.Format.money(reminder.below) .. " or less" end
-  return "Alert me at " .. ns.Format.money(reminder.above) .. " or more"
+  if reminder.below then return "Alert me at " .. Theme.shortMoney(reminder.below) .. " or less" end
+  return "Alert me at " .. Theme.shortMoney(reminder.above) .. " or more"
 end
 
 local function hover(index)
@@ -143,22 +139,19 @@ local function hover(index)
   local ago = CHART_DAYS - index
   local when = ago == 0 and "today" or (ago .. (ago == 1 and " day ago" or " days ago"))
   w.read:SetText(DAY_NAMES[ns.History.weekday(day)] .. ", " .. when .. ": " ..
-    (value and ns.Format.money(value) or "no scan"))
+    (value and Theme.money(value) or "no scan"))
 end
 
 local function buildChart(panel, width)
   local plotWidth = width - 2 * AXIS
-  w.legend = Theme.text(panel, 14, "secondary", math.floor(width / 2))
-  w.legend:SetText("Lowest price; shaded is the usual range")
-  Theme.place(w.legend, panel, 0, 104)
-  w.read = Theme.text(panel, 14, "text", math.floor(width / 2), false, "RIGHT")
-  Theme.place(w.read, panel, width - math.floor(width / 2), 104)
+  w.read = Theme.text(panel, 15, "text", width - 24)
+  Theme.place(w.read, panel, 12, 8)
   plot = CreateFrame("Frame", nil, panel)
   plot:SetSize(plotWidth, PLOT_HEIGHT)
   Theme.place(plot, panel, AXIS, PLOT_TOP)
   w.step = plotWidth / CHART_DAYS
   w.band = plot:CreateTexture(nil, "BACKGROUND")
-  w.band:SetColorTexture(Theme.rgb("band"))
+  w.band:SetColorTexture(Theme.rgb("line"))
   for i = 1, CHART_DAYS do
     local day = CreateFrame("Frame", nil, plot)
     day:SetSize(w.step, PLOT_HEIGHT)
@@ -175,29 +168,32 @@ local function buildChart(panel, width)
     w.lines[i]:SetThickness(2)
     w.lines[i]:SetColorTexture(Theme.rgb("chart"))
   end
-  w.high = Theme.text(panel, 13, "secondary", AXIS - 8, false, "RIGHT")
-  Theme.place(w.high, panel, 0, PLOT_TOP)
-  w.low = Theme.text(panel, 13, "secondary", AXIS - 8, false, "RIGHT")
-  Theme.place(w.low, panel, 0, PLOT_TOP + PLOT_HEIGHT - 14)
-  w.now = Theme.text(panel, 14, "text", AXIS - 8)
-  Theme.place(w.now, panel, width - AXIS + 8, PLOT_TOP + PLOT_HEIGHT / 2 - 7)
-  local third = math.floor(plotWidth / 3)
+  w.high = Theme.text(panel, 14, "secondary", AXIS - 10, false, "RIGHT")
+  Theme.place(w.high, panel, 4, PLOT_TOP)
+  w.low = Theme.text(panel, 14, "secondary", AXIS - 10, false, "RIGHT")
+  Theme.place(w.low, panel, 4, PLOT_TOP + PLOT_HEIGHT - 16)
+  w.now = Theme.text(panel, 14, "text", AXIS - 10)
+  Theme.place(w.now, panel, width - AXIS + 6, PLOT_TOP + PLOT_HEIGHT / 2 - 8)
+  local third = math.floor((width - 24) / 3)
   for i, label in ipairs({ { "4 weeks ago", "LEFT" }, { "2 weeks ago", "CENTER" }, { "Today", "RIGHT" } }) do
-    local text = Theme.text(panel, 13, "secondary", third, false, label[2])
+    local text = Theme.text(panel, 14, "secondary", third, false, label[2])
     text:SetText(label[1])
-    Theme.place(text, panel, AXIS + (i - 1) * third, PLOT_TOP + PLOT_HEIGHT + 4)
+    Theme.place(text, panel, 12 + (i - 1) * third, PLOT_TOP + PLOT_HEIGHT + 4)
   end
+  w.legend = Theme.text(panel, 14, "secondary", width - 24)
+  w.legend:SetText("Lowest price each scan. Shaded: usual range.")
+  Theme.place(w.legend, panel, 12, PLOT_TOP + PLOT_HEIGHT + 24)
 end
 
 local function buildWeek(panel, width)
-  w.weekTitle = Theme.text(panel, 14, "text", width, true)
-  Theme.place(w.weekTitle, panel, 0, 302)
-  local column = math.floor(width / 7)
+  w.weekTitle = Theme.text(panel, 15, "text", width - 24)
+  Theme.place(w.weekTitle, panel, 12, 8)
+  local column = math.floor((width - 24) / 7)
   for i = 1, 7 do
     local bar = CreateFrame("Frame", nil, panel)
-    bar:SetSize(column - 4, 112)
-    Theme.place(bar, panel, (i - 1) * column, 340)
-    bar.value = Theme.text(bar, 13, "text", column - 4, false, "CENTER")
+    bar:SetSize(column - 4, 104)
+    Theme.place(bar, panel, 12 + (i - 1) * column, 30)
+    bar.value = Theme.text(bar, 14, "text", column - 4, false, "CENTER")
     Theme.place(bar.value, bar, 0, 0)
     bar.up = bar:CreateTexture(nil, "ARTWORK")
     bar.up:SetColorTexture(Theme.rgb("above"))
@@ -206,10 +202,10 @@ local function buildWeek(panel, width)
     bar.zero = bar:CreateTexture(nil, "OVERLAY")
     bar.zero:SetColorTexture(Theme.rgb("secondary"))
     bar.zero:SetSize(column - 4, 1)
-    Theme.place(bar.zero, bar, 0, 56)
-    bar.day = Theme.text(bar, 13, "secondary", column - 4, false, "CENTER")
+    Theme.place(bar.zero, bar, 0, ZERO)
+    bar.day = Theme.text(bar, 14, "secondary", column - 4, false, "CENTER")
     bar.day:SetText(DAY_NAMES[i])
-    Theme.place(bar.day, bar, 0, 98)
+    Theme.place(bar.day, bar, 0, 86)
     w.week[i] = bar
   end
 end
@@ -228,67 +224,65 @@ end
 
 local function build(page, width, height, request)
   redraw = request
-  local left = math.floor(width * 0.34)
-  local detail = width - left - 2 * PAD
-  w.title = Theme.text(page, 20, "text", left - 2 * PAD)
-  w.title:SetText("Good time to buy or sell?")
-  Theme.place(w.title, page, PAD, 10)
-  w.sub = Theme.text(page, 14, "secondary", left - 2 * PAD, true)
-  Theme.place(w.sub, page, PAD, 36)
-  local rows = math.max(3, math.floor((height - 76 - 70) / 58))
-  list = Theme.list(page, left - 2 * PAD, 52, rows, function(row, rowWidth)
-    row.name = Theme.text(row, 16, "text", rowWidth - 116)
-    Theme.place(row.name, row, 10, 7)
-    row.pattern = Theme.text(row, 14, "secondary", rowWidth - 116)
-    Theme.place(row.pattern, row, 10, 28)
-    row.verdict = Theme.text(row, 15, "text", 90, false, "RIGHT")
-    Theme.place(row.verdict, row, rowWidth - 100, 17)
+  local left, x, detail = Theme.split(width, PAD)
+  w.title = Theme.text(page, 20, "text", left)
+  w.title:SetText("Buy or sell now?")
+  Theme.place(w.title, page, PAD, 4)
+  w.sub = Theme.text(page, 15, "secondary", left, true)
+  Theme.place(w.sub, page, PAD, 32)
+  local rows = math.max(3, math.floor((height - 74 - 86) / 74))
+  list = Theme.list(page, left, 68, rows, function(row, rowWidth)
+    row.icon = Theme.icon(row, 42)
+    Theme.place(row.icon, row, 10, 13)
+    row.name = Theme.text(row, 16, "text", rowWidth - 74, true)
+    row.name:SetMaxLines(2)
+    row.pattern = Theme.text(row, 15, "secondary", rowWidth - 164)
+    row.verdict = Theme.text(row, 15, "text", 86, false, "RIGHT")
     row:SetScript("OnClick", function(self)
       list.selected = self.item.key
       redraw()
     end)
   end, function(row, item)
+    row.icon:SetItem(item.key)
     row.name:SetText(Theme.name(ns.App.pricing(), item.key))
+    Theme.nameColor(row.name, item.key)
     row.pattern:SetText(item.pattern.reason and "Thin market" or LABEL[item.pattern.kind])
     row.verdict:SetText(item.pattern.verdict)
+    local tall = row.name:GetStringHeight()
+    local top = math.floor((68 - tall - 20) / 2)
+    Theme.place(row.name, row, 64, top)
+    Theme.place(row.pattern, row, 64, top + tall + 2)
+    Theme.place(row.verdict, row, row:GetWidth() - 96, top + tall + 2)
   end)
-  Theme.place(list.frame, page, PAD, 76)
-  w.gaps = Theme.text(page, 13, "secondary", left - 2 * PAD, true)
-  w.gaps:SetText("Coinwise only sees prices when you scan. A gap in the line means no scan that day.")
-  Theme.place(w.gaps, page, PAD, height - 54)
+  Theme.place(list.frame, page, PAD, 74)
+  w.gaps = Theme.text(page, 14, "secondary", left, true)
+  w.gaps:SetText("Prices are only seen when you scan. A gap in the line means no scan that day.")
+  Theme.place(w.gaps, page, PAD, height - 66)
 
   local panel = CreateFrame("Frame", nil, page)
   panel:SetSize(detail, height)
-  Theme.place(panel, page, left + PAD, 0)
-  w.detail = panel
-  w.head = Theme.text(panel, 22, "text", detail, true)
+  Theme.place(panel, page, x, 0)
+  w.detail, w.flow = panel, Theme.flow(panel, 0)
+  w.icon = Theme.icon(panel, 60)
+  Theme.place(w.icon, panel, 0, 0)
+  w.head = Theme.text(panel, 21, "text", detail - 74, true)
   w.head:SetMaxLines(2)
-  Theme.place(w.head, panel, 0, 10)
+  Theme.place(w.head, panel, 74, 0)
+  w.verdict = Theme.text(panel, 17, "accent", detail - 74)
+  w.plan = Theme.text(panel, 16, "text", detail, true)
   w.why = Theme.text(panel, 15, "secondary", detail, true)
-  w.why:SetMaxLines(2)
-  Theme.place(w.why, panel, 0, 64)
-  buildChart(panel, detail)
-
-  local weekWidth = math.floor(detail * 0.55)
-  buildWeek(panel, weekWidth)
-  local x = weekWidth + 16
-  local boxWidth = detail - x
-  w.verdict = Theme.text(panel, 20, "accent", boxWidth)
-  Theme.place(w.verdict, panel, x, 302)
-  w.plan = Theme.text(panel, 15, "text", boxWidth, true)
-  w.plan:SetMaxLines(4)
-  Theme.place(w.plan, panel, x, 328)
-  w.proof = Theme.text(panel, 14, "secondary", boxWidth, true)
-  w.proof:SetMaxLines(3)
-  Theme.place(w.proof, panel, x, 400)
-  w.remind = Theme.button(panel, boxWidth, 40, "accent", "", toggleReminder)
-  Theme.place(w.remind, panel, x, 456)
-  w.printed = Theme.text(panel, 13, "secondary", boxWidth, true)
+  w.chart = Theme.card(panel, detail, CHART_HEIGHT)
+  buildChart(w.chart, detail)
+  w.weekdays = Theme.card(panel, detail, WEEK_HEIGHT)
+  buildWeek(w.weekdays, detail)
+  w.remind = Theme.button(panel, 256, 44, "accent", "", toggleReminder)
+  Theme.place(w.remind, panel, 0, height - 62)
+  w.printed = Theme.text(panel, 14, "secondary", detail - 268, true)
   w.printed:SetText("Shown in chat when you log in or scan.")
-  Theme.place(w.printed, panel, x, 500)
+  Theme.place(w.printed, panel, 268, height - 58)
   w.none = Theme.text(page, 17, "secondary", detail, true)
   w.none:SetText("Scan at the auction house first.")
-  Theme.place(w.none, page, left + PAD, 40)
+  Theme.place(w.none, page, x, 6)
 end
 
 local function drawChart(item)
@@ -325,9 +319,9 @@ local function drawChart(item)
       line:SetEndPoint("BOTTOMLEFT", plot, (i + 0.5) * w.step, height(to))
     end
   end
-  w.high:SetText(ns.Format.money(high))
-  w.low:SetText(ns.Format.money(low))
-  w.now:SetText(now and ns.Format.money(now) or "")
+  w.high:SetText(Theme.shortMoney(high))
+  w.low:SetText(Theme.shortMoney(low))
+  w.now:SetText(now and Theme.shortMoney(now) or "")
   hover()
 end
 
@@ -337,24 +331,24 @@ local function drawWeek(item)
   if n < NEEDED then
     w.weekTitle:SetText("Weekdays need " .. daysNeeded(n) .. ".")
   elseif item.pattern.kind == "weekly" then
-    w.weekTitle:SetText("Compared with its usual price, by day")
+    w.weekTitle:SetText("By day, against its usual price")
   else
     w.weekTitle:SetText("By day. No clear weekly pattern.")
   end
   for i, bar in ipairs(w.week) do
     local d = deviations[i]
     bar:SetShown(n >= NEEDED)
-    local size = d and math.min(38, math.abs(d) * 180) or 0
+    local size = d and math.min(LONGEST, math.abs(d) * 150) or 0
     bar.value:SetText(d and ((d > 0 and "+" or "") .. percent(d)) or "-")
     bar.up:SetShown(d and d > 0 or false)
     bar.down:SetShown(d and d < 0 or false)
     local column = bar:GetWidth()
     bar.up:SetSize(column, math.max(1, size))
     bar.up:ClearAllPoints()
-    bar.up:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -(56 - size))
+    bar.up:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -(ZERO - size))
     bar.down:SetSize(column, math.max(1, size))
     bar.down:ClearAllPoints()
-    bar.down:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -57)
+    bar.down:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -(ZERO + 1))
   end
 end
 
@@ -372,19 +366,27 @@ local function draw()
   elseif most < NEEDED then
     w.sub:SetText("Still learning: " .. daysNeeded(most) .. " needed.")
   else
-    w.sub:SetText("Patterns in your scans of the last weeks")
+    w.sub:SetText("Patterns in your own scans")
   end
   if not current then return end
 
-  local head, why = story(Theme.name(P, current.key), current)
-  w.head:SetText(head)
-  w.why:SetText(why)
+  w.icon:SetItem(current.key)
+  w.head:SetText(Theme.name(P, current.key))
+  Theme.nameColor(w.head, current.key)
+  local name, flow = w.head:GetStringHeight(), w.flow
+  local top = math.max(0, math.floor((38 - name) / 2))
+  Theme.place(w.head, w.detail, 74, top)
+  w.verdict:SetText(current.pattern.verdict)
+  Theme.place(w.verdict, w.detail, 74, top + name + 2)
+  local plan, reminder = advice(current)
+  local finding, meaning = story(current)
+  flow.y = math.max(60, top + name + 22) + 12
+  flow.say(w.plan, finding .. " " .. plan)
+  flow.say(w.why, meaning .. " " .. proof(current.pattern), 10)
+  flow.put(w.chart, CHART_HEIGHT, 8)
+  flow.put(w.weekdays, WEEK_HEIGHT)
   drawChart(current)
   drawWeek(current)
-  local plan, reminder = advice(current)
-  w.verdict:SetText(current.pattern.verdict)
-  w.plan:SetText(plan)
-  w.proof:SetText(proof(current.pattern))
   w.remind:SetLabel(reminderLabel(current.key, reminder))
   w.remind:SetActive(reminder ~= nil or ns.App.db.reminders[current.key] ~= nil)
 end

@@ -4,13 +4,15 @@ local Theme = ns.Theme
 local Panel = {}
 ns.Panel = Panel
 
-local WIDTH, PAD = 400, 20
+local WIDTH, PAD = 410, 18
 local CONTENT = WIDTH - 2 * PAD
+local GAIN = 134
 local COOLDOWNS, NEXT, FARMS, TRIES = 2, 3, 3, 3
 local TIMES = { { 30, "30 min" }, { 60, "1 hour" }, { 120, "2 hours" } }
+local MODES = { "town", "farm" }
 
-local window, request
-local w = { modes = {}, times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries = {} }
+local window, request, flow
+local w = { times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries = {} }
 local message
 
 local function say(text)
@@ -38,99 +40,109 @@ local function setting(key, value)
   request()
 end
 
--- A row of text with up to two buttons on the right.
-local function row(first, second)
+-- A divider, an icon, a title and a detail. `right` is the room kept free beside the title for what stands there;
+-- a wide detail runs on below it.
+local function row(size, right, wideDetail)
   local frame = CreateFrame("Frame", nil, window)
-  local used = (first and first[2] + 8 or 0) + (second and second[2] + 8 or 0)
-  frame.title = Theme.text(frame, 16, "text", CONTENT - used, true)
-  frame.title:SetMaxLines(2)
-  Theme.place(frame.title, frame, 0, 6)
-  frame.detail = Theme.text(frame, 14, "secondary", CONTENT - used, true)
-  local x = CONTENT
-  for _, spec in ipairs({ second or false, first or false }) do
-    if spec then
-      x = x - spec[2]
-      local button = Theme.button(frame, spec[2], 36, "control", spec[1])
-      Theme.place(button, frame, x, 8)
-      frame[spec[3]] = button
-      x = x - 8
-    end
-  end
+  frame.line = frame:CreateTexture(nil, "BACKGROUND")
+  frame.line:SetColorTexture(Theme.rgb("line"))
+  frame.line:SetSize(CONTENT, 1)
+  Theme.place(frame.line, frame, 0, 0)
+  frame.icon = Theme.icon(frame, size)
+  Theme.place(frame.icon, frame, 0, 8)
+  frame.left = size + 12
+  local room = CONTENT - frame.left
+  frame.title = Theme.text(frame, 17, "text", room - right, true)
+  frame.title:SetMaxLines(3)
+  frame.detail = Theme.text(frame, 15, "secondary", wideDetail and room or room - right, true)
+  frame.below = wideDetail and 40 or 0
   return frame
 end
 
--- Puts the detail under a title of one or two lines and returns the height both need.
-local function rowHeight(frame)
-  local top = 8 + frame.title:GetStringHeight()
-  Theme.place(frame.detail, frame, 0, top)
-  return math.max(50, top + 4 + frame.detail:GetStringHeight())
+-- Sets the detail under the title, centres short text on the icon, and places the row.
+local function putRow(frame)
+  local title, detail = frame.title:GetStringHeight(), frame.detail:GetStringHeight()
+  local size = frame.icon:GetHeight()
+  local top = 8
+  if frame.below == 0 then top = top + math.max(0, math.floor((size - title - detail - 2) / 2)) end
+  Theme.place(frame.title, frame, frame.left, top)
+  local under = math.max(top + title + 2, frame.below)
+  Theme.place(frame.detail, frame, frame.left, under)
+  local height = math.max(8 + size, under + detail) + 8
+  frame:SetSize(CONTENT, height)
+  flow.put(frame, height)
+end
+
+local function stepRow()
+  local frame = row(42, 86)
+  frame.act = Theme.button(frame, 78, 42, "accent", "")
+  Theme.place(frame.act, frame, CONTENT - 78, 8)
+  return frame
+end
+
+local function farmButtons()
+  local frame = row(42, 138, true)
+  frame.pin = Theme.button(frame, 56, 32, "control", "Pin")
+  Theme.place(frame.pin, frame, CONTENT - 130, 6)
+  frame.act = Theme.button(frame, 68, 32, "accent", "Start")
+  Theme.place(frame.act, frame, CONTENT - 68, 6)
+  return frame
 end
 
 local function build()
   window = Theme.window("CoinwisePanel", WIDTH, 400, "panel", { "RIGHT", -40, 0 })
   tinsert(UISpecialFrames, "CoinwisePanel")
+  flow = Theme.flow(window, PAD)
 
-  w.title = Theme.text(window, 20, "text", 120)
+  w.title = Theme.text(window, 22, "accent", 120)
   w.title:SetText("Coinwise")
-  w.close = Theme.button(window, 28, 28, "panel", "X", function() window:Hide() end)
-  w.age = Theme.text(window, 14, "secondary", 200, false, "RIGHT")
-  w.scan = Theme.scanWidget(window, CONTENT - 130)
-  for i, mode in ipairs({ { "town", "Stay in town" }, { "farm", "Go farming" } }) do
-    w.modes[i] = Theme.button(window, CONTENT / 2, 40, "control", mode[2], function() setting("mode", mode[1]) end)
-    w.modes[i].mode = mode[1]
-  end
+  Theme.place(w.title, window, PAD, 14)
+  w.close = Theme.button(window, 28, 28, "plain", "X", function() window:Hide() end)
+  Theme.place(w.close, window, WIDTH - 38, 11)
+  w.age = Theme.text(window, 15, "secondary", CONTENT - 146, false, "RIGHT")
+  Theme.place(w.age, window, PAD + 120, 18)
+  w.scan = Theme.scanWidget(window, CONTENT)
+  Theme.place(w.scan.button, window, PAD, 48)
   for i, choice in ipairs(TIMES) do
-    w.times[i] = Theme.button(window, (CONTENT - 12) / 3, 30, "control", choice[2],
-      function() setting("minutes", choice[1]) end)
-    w.times[i].minutes = choice[1]
+    w.times[i] = Theme.button(window, 76, 36, "tab", choice[2], function() setting("minutes", choice[1]) end)
+    Theme.place(w.times[i], window, PAD + CONTENT - (4 - i) * 82 + 6, 48)
   end
+  w.modes = Theme.tabs(window, { "In town", "Farming" }, (CONTENT - 6) / 2, 42,
+    function(i) setting("mode", MODES[i]) end)
 
-  for i = 1, COOLDOWNS do w.cooldowns[i] = row({ "Craft", 64, "act" }) end
-  w.headline = Theme.text(window, 22, "text", CONTENT, true)
-  w.gain = Theme.text(window, 40, "accent", CONTENT)
-  w.after = Theme.text(window, 16, "secondary", CONTENT, true)
-  for i = 1, 3 do w.steps[i] = row({ "", 72, "act" }) end
-  w.why = Theme.text(window, 14, "secondary", CONTENT, true)
-  w.sure = Theme.text(window, 14, "text", CONTENT, true)
-  w.empty = Theme.text(window, 16, "secondary", CONTENT, true)
-  w.nextTitle = Theme.text(window, 14, "secondary", CONTENT)
+  for i = 1, COOLDOWNS do w.cooldowns[i] = stepRow() end
+  w.head = CreateFrame("Frame", nil, window)
+  w.head.icon = Theme.icon(w.head, 60)
+  Theme.place(w.head.icon, w.head, 0, 0)
+  w.head.title = Theme.text(w.head, 21, "text", CONTENT - 74, true)
+  w.head.title:SetMaxLines(4)
+  w.head.detail = Theme.text(w.head, 16, "secondary", CONTENT - 74, true)
+  w.figures = Theme.figuresCard(window, CONTENT)
+  w.note = Theme.text(window, 15, "secondary", CONTENT, true)
+  for i = 1, 3 do w.steps[i] = stepRow() end
+  w.why = Theme.text(window, 15, "secondary", CONTENT, true)
+  w.sure = Theme.text(window, 16, "text", CONTENT, true)
+  w.empty = Theme.text(window, 17, "secondary", CONTENT, true)
+  w.nextTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, NEXT do
-    local line = CreateFrame("Frame", nil, window)
-    line.title = Theme.text(line, 16, "text", CONTENT - 110, true)
-    line.title:SetMaxLines(2)
-    Theme.place(line.title, line, 0, 6)
-    line.detail = Theme.text(line, 14, "secondary", CONTENT - 110)
-    line.gain = Theme.text(line, 18, "text", 100, false, "RIGHT")
-    Theme.place(line.gain, line, CONTENT - 100, 14)
+    local line = row(38, GAIN + 6)
+    line.gain = Theme.text(line, 18, "profit", GAIN, false, "RIGHT")
+    Theme.place(line.gain, line, CONTENT - GAIN, 17)
     w.next[i] = line
   end
-  w.farmTitle = Theme.text(window, 14, "secondary", CONTENT)
-  for i = 1, FARMS do w.farms[i] = row({ "Pin", 48, "pin" }, { "Start", 64, "act" }) end
-  w.tryTitle = Theme.text(window, 14, "secondary", CONTENT)
-  w.tryTitle:SetText("Worth trying")
-  for i = 1, TRIES do w.tries[i] = row({ "Pin", 48, "pin" }, { "Start", 64, "act" }) end
-  w.here = Theme.button(window, CONTENT, 40, "control", "Start here", function() start(nil) end)
-  w.message = Theme.text(window, 14, "accent", CONTENT, true)
+  w.farmTitle = Theme.text(window, 17, "accent", CONTENT)
+  for i = 1, FARMS do w.farms[i] = farmButtons() end
+  w.tryTitle = Theme.text(window, 17, "accent", CONTENT)
+  for i = 1, TRIES do w.tries[i] = farmButtons() end
+  w.here = Theme.button(window, CONTENT, 42, "control", "Start here", function() start(nil) end)
+  w.message = Theme.text(window, 16, "accent", CONTENT, true)
 
   request = Theme.watch(window, Panel.draw, 30)
-end
-
--- Places regions from the top down and hides the ones not used this time.
-local y
-local function put(region, height, gap, x)
-  Theme.place(region, window, PAD + (x or 0), y)
-  region:Show()
-  y = y + height + (gap or 0)
-end
-
-local function paragraph(text, value, gap)
-  if not value or value == "" then return end
-  text:SetText(value)
-  put(text, text:GetStringHeight(), gap or 6)
+  w.scan.changed = request
 end
 
 local function hideAll()
-  for _, key in ipairs({ "headline", "gain", "after", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
+  for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
     "here", "message" }) do
     w[key]:Hide()
   end
@@ -141,26 +153,20 @@ end
 
 local function header()
   local settings = ns.App.db.settings
-  Theme.place(w.title, window, PAD, 16)
-  Theme.place(w.close, window, WIDTH - PAD - 24, 12)
   local age, color = Theme.age()
   w.age:SetText(age)
   Theme.color(w.age, color)
-  Theme.place(w.age, window, WIDTH - PAD - 236, 18)
-  Theme.place(w.scan.button, window, PAD, 48)
-  Theme.place(w.scan.note, window, PAD + 130, 50)
   w.scan:update()
-  y = 48 + math.max(36, w.scan.note:GetStringHeight()) + 10
-  for i, button in ipairs(w.modes) do
-    button:SetStyle(button.mode == settings.mode and "accent" or "control")
-    Theme.place(button, window, PAD + (i - 1) * CONTENT / 2, y)
-  end
-  y = y + 48
   for i, button in ipairs(w.times) do
-    button:SetStyle(button.minutes == settings.minutes and "accent" or "control")
-    Theme.place(button, window, PAD + (i - 1) * ((CONTENT - 12) / 3 + 6), y)
+    button:SetStyle(TIMES[i][1] == settings.minutes and "selected" or "tab")
   end
-  y = y + 42
+  flow.y = 90
+  flow.say(w.scan.note, w.scan.note:GetText())
+  for i, button in ipairs(w.modes) do
+    Theme.place(button, window, PAD + (i - 1) * ((CONTENT - 6) / 2 + 6), flow.y)
+  end
+  w.modes.select(settings.mode == MODES[1] and 1 or 2)
+  flow.y = flow.y + 54
 end
 
 local function action(button, label, onClick)
@@ -169,14 +175,9 @@ local function action(button, label, onClick)
   button:SetScript("OnClick", onClick)
 end
 
-local function putRow(frame)
-  local height = rowHeight(frame)
-  frame:SetSize(CONTENT, height)
-  put(frame, height)
-end
-
-local function step(index, title, detail, label, onClick)
+local function step(index, itemID, title, detail, label, onClick)
   local frame = w.steps[index]
+  frame.icon:SetItem(itemID)
   frame.title:SetText(index .. ". " .. title)
   frame.detail:SetText(detail)
   action(frame.act, label or "", onClick)
@@ -195,29 +196,52 @@ local function steps(P, play)
     n = n + 1
     local detail = first.qty .. " x " .. Theme.name(P, first.itemID)
     if #play.buys > 1 then detail = detail .. " and " .. (#play.buys - 1) .. " more" end
-    detail = detail .. ", about " .. ns.Format.money(cost)
+    detail = detail .. ", about " .. Theme.money(cost)
+    local title = play.recipeID and "Buy materials" or "Buy them"
     if ns.Scanner.isOpen() then
-      step(n, "Buy", detail, "Show", function() ns.AuctionView.show(first.itemID, play.id) end)
+      step(n, first.itemID, title, detail, "Show", function() ns.AuctionView.show(first.itemID, play.id) end)
     else
-      step(n, "Buy", detail .. ". Open the auction house to buy.")
+      step(n, first.itemID, title, detail .. ". Open the auction house to buy.")
     end
   end
   if play.recipeID then
     n = n + 1
-    step(n, "Craft " .. play.qty, "With your profession window open.", "Craft",
+    step(n, play.itemID, "Craft " .. play.qty, "In your profession window", "Craft",
       function() craft(play.recipeID, play.qty) end)
   end
-  local row1 = play.sum[1]
-  step(n + 1, toVendor(play) and "Sell to a vendor" or "Sell on the auction house",
-    row1 and (row1.label .. ", " .. ns.Format.money(row1.copper) .. " in total") or "")
+  step(n + 1, play.itemID, toVendor(play) and "Sell to a vendor" or "Sell at auction",
+    Theme.coins(play.sum[1].label:gsub("^Sales at", "List at")))
+end
+
+local function title(P, play)
+  local name = Theme.name(P, play.itemID)
+  if play.kind == "flip" then return "Resell " .. name end
+  if play.kind == "vendorflip" then return "Sell " .. name .. " to a vendor" end
+  return "Craft " .. name .. (play.kind == "craftvendor" and " for a vendor" or "")
+end
+
+local function headline(P, play)
+  local head = w.head
+  head.icon:SetItem(play.itemID, play.qty)
+  head.title:SetText(title(P, play))
+  head.detail:SetText("About " .. ns.Format.duration(play.seconds) .. ". " ..
+    (toVendor(play) and "No auction cut." or "The 5% cut is counted."))
+  local tall, small = head.title:GetStringHeight(), head.detail:GetStringHeight()
+  local top = math.max(0, math.floor((60 - tall - small - 4) / 2))
+  Theme.place(head.title, head, 74, top)
+  Theme.place(head.detail, head, 74, top + tall + 4)
+  local height = math.max(60, top + tall + 4 + small)
+  head:SetSize(CONTENT, height)
+  flow.put(head, height, 10)
 end
 
 local function town(P, result)
   for i, play in ipairs(result.first) do
     local frame = w.cooldowns[i]
     if not frame then break end
+    frame.icon:SetItem(play.itemID)
     frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
-    frame.detail:SetText(Theme.gain(play.gain) .. " after materials")
+    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", spend " .. Theme.money((Theme.figures(play))))
     action(frame.act, "Craft", function() craft(play.recipeID, 1) end)
     putRow(frame)
   end
@@ -229,37 +253,38 @@ local function town(P, result)
     if not next(ns.App.char().recipes) then
       text = text .. " Open your profession window once so Coinwise can read your recipes."
     end
-    return paragraph(w.empty, text, 10)
+    return flow.say(w.empty, text, 10)
   end
-  Theme.name(P, top.itemID)
-  paragraph(w.headline, top.title)
-  w.gain:SetText(Theme.gain(top.gain))
-  put(w.gain, 48)
-  paragraph(w.after, "in about " .. ns.Format.duration(top.seconds) .. ", after costs" ..
-    (toVendor(top) and "" or " and the 5% cut"))
+  if result.first[1] then flow.y = flow.y + 6 end
+  headline(P, top)
+  w.figures:SetPlay(top)
+  flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
+  local note = Theme.figuresNote(top)
+  flow.say(w.note, note, 8)
   steps(P, top)
-  local why = top.reason
-  if top.limitWhy then why = why .. " " .. top.limitWhy end
-  paragraph(w.why, why)
-  paragraph(w.sure, top.sure, 12)
+  -- The steps already say what a plain craft sells for.
+  local why = (note ~= "" or not top.recipeID) and top.reason or nil
+  flow.y = flow.y + 6
+  if top.limitWhy then why = (why and why .. " " or "") .. top.limitWhy end
+  flow.say(w.why, why and Theme.coins(why), 4)
+  flow.say(w.sure, Theme.coins(top.sure), 12)
 
   if not result.ranked[2] then return end
-  paragraph(w.nextTitle, "Next in town", 2)
+  flow.y = flow.y + 4
+  flow.say(w.nextTitle, "Other good options", 6)
   for i, line in ipairs(w.next) do
     local play = result.ranked[i + 1]
     if not play then break end
-    Theme.name(P, play.itemID)
-    line.title:SetText(play.title)
-    local sale = toVendor(play) and "vendor price" or "auction sale"
-    line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. sale)
-    line.gain:SetText(Theme.gain(play.gain))
-    local height = rowHeight(line)
-    line:SetSize(CONTENT, height)
-    put(line, height)
+    line.icon:SetItem(play.itemID, play.qty)
+    line.title:SetText(title(P, play))
+    line.detail:SetText(ns.Format.duration(play.seconds) .. ", spend " .. Theme.money((Theme.figures(play))))
+    Theme.setGain(line.gain, play.gain)
+    putRow(line)
   end
 end
 
-local function farmRow(frame, farm, title, detail)
+local function farmRow(frame, farm, itemID, title, detail)
+  if itemID then frame.icon:SetItem(itemID) else frame.icon:SetCoin() end
   frame.title:SetText(title)
   frame.detail:SetText(detail)
   frame.pin:SetActive(farm.x ~= nil)
@@ -273,28 +298,31 @@ local function farming(P, result)
   for _, play in ipairs(result.ranked) do
     if play.farm then measured[#measured + 1] = play end
   end
-  if measured[1] then paragraph(w.farmTitle, "Your measured farms", 2) end
+  if measured[1] then flow.say(w.farmTitle, "Your measured farms", 6) end
   for i, frame in ipairs(w.farms) do
     local play = measured[i]
     if not play then break end
-    farmRow(frame, play.farm, ns.Format.money(play.gph) .. "/h  " .. play.farm.name,
-      play.farm.zone .. ". " .. play.sure)
+    farmRow(frame, play.farm, play.itemID, play.farm.name,
+      Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " .. play.sure)
   end
-  if result.worthTrying[1] then put(w.tryTitle, 18, 2) end
+  if result.worthTrying[1] then
+    flow.y = flow.y + 6
+    flow.say(w.tryTitle, "Worth trying, not measured yet", 6)
+  end
   for i, frame in ipairs(w.tries) do
     local try = result.worthTrying[i]
     if not try then break end
     local drops = {}
     for _, itemID in ipairs(try.farm.drops) do drops[#drops + 1] = Theme.name(P, itemID) end
-    local detail = try.farm.zone .. ". " .. try.note .. "."
+    local detail = try.farm.zone .. "."
     if drops[1] then detail = detail .. " Drops " .. table.concat(drops, ", ") .. "." end
-    farmRow(frame, try.farm, try.farm.name, detail)
+    farmRow(frame, try.farm, try.farm.drops[1], try.farm.name, detail)
   end
   if not measured[1] and not result.worthTrying[1] then
-    paragraph(w.empty, "No listed farm fits your level. Start one where you stand.")
+    flow.say(w.empty, "No listed farm fits your level. Start one where you stand.")
   end
-  y = y + 6
-  put(w.here, 40, 6)
+  flow.y = flow.y + 6
+  flow.put(w.here, 42, 8)
 end
 
 function Panel.draw()
@@ -303,14 +331,14 @@ function Panel.draw()
   local P = ns.App.pricing()
   local result = ns.App.plays()
   local scanned = P.market.lastScan ~= nil
-  if not scanned then paragraph(w.empty, "Scan at the auction house first.", 10) end
+  if not scanned then flow.say(w.empty, "Scan at the auction house first.", 10) end
   if ns.App.db.settings.mode == "farm" then
     farming(P, result)
   elseif scanned then
     town(P, result)
   end
-  paragraph(w.message, message)
-  local height = y + PAD - 6
+  flow.say(w.message, message)
+  local height = flow.y + PAD - 6
   window:SetHeight(height)
   window:SetScale(math.min(1, (UIParent:GetHeight() - 20) / height))
 end

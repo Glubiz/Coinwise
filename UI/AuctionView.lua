@@ -4,10 +4,10 @@ local Theme = ns.Theme
 local View = {}
 ns.AuctionView = View
 
-local PAD, HEADER, TABS, HEIGHT = 20, 56, 52, 740
+local PAD, HEADER, TABS, HEIGHT = 18, 56, 54, 740
 
 local window, toggle, request
-local w = { tabs = {}, pages = {} }
+local w = { pages = {} }
 
 -- A tab is {title, build(page, width, height, request), draw(), leave, opened, want}. The first one is "What to buy".
 View.tabs = {}
@@ -40,23 +40,25 @@ local function build()
   -- Smaller screens get the same layout, scaled down.
   window:SetScale(math.min(1, (UIParent:GetWidth() - 20) / width, (UIParent:GetHeight() - 20) / height))
 
-  w.title = Theme.text(window, 20, "text", 90)
+  w.title = Theme.text(window, 22, "accent", 110)
   w.title:SetText("Coinwise")
-  Theme.place(w.title, window, PAD, 18)
-  w.scan = Theme.scanWidget(window, width - 500)
-  Theme.place(w.scan.button, window, 120, 10)
-  Theme.place(w.scan.note, window, 250, 12)
-  w.age = Theme.text(window, 14, "secondary", 190, false, "RIGHT")
-  Theme.place(w.age, window, width - 244, 20)
-  w.close = Theme.button(window, 32, 32, "panel", "X", function()
+  Theme.place(w.title, window, PAD, 17)
+  w.scan = Theme.scanWidget(window, width - 524)
+  Theme.place(w.scan.button, window, 134, 10)
+  Theme.place(w.scan.note, window, 268, 10)
+  w.age = Theme.text(window, 15, "secondary", 206, false, "RIGHT")
+  Theme.place(w.age, window, width - 254, 20)
+  w.close = Theme.button(window, 32, 32, "plain", "X", function()
     ns.App.db.settings.auctionClosed = true
     window:Hide()
   end)
   Theme.place(w.close, window, width - 44, 12)
 
+  local titles = {}
+  for i, tab in ipairs(View.tabs) do titles[i] = tab.title end
+  w.tabs = Theme.tabs(window, titles, 168, 42, showTab)
   for i, tab in ipairs(View.tabs) do
-    w.tabs[i] = Theme.button(window, 140, 40, "panel", tab.title, function() showTab(i) end)
-    Theme.place(w.tabs[i], window, PAD + (i - 1) * 146, HEADER + 6)
+    Theme.place(w.tabs[i], window, PAD + (i - 1) * 174, HEADER)
     local page = CreateFrame("Frame", nil, window)
     page:SetSize(width, height - HEADER - TABS)
     Theme.place(page, window, 0, HEADER + TABS)
@@ -74,10 +76,8 @@ function View.draw()
   w.age:SetText(age)
   Theme.color(w.age, color)
   w.scan:update()
-  for i, page in ipairs(w.pages) do
-    w.tabs[i]:SetStyle(i == w.tab and "control" or "panel")
-    page:SetShown(i == w.tab)
-  end
+  w.tabs.select(w.tab)
+  for i, page in ipairs(w.pages) do page:SetShown(i == w.tab) end
   View.tabs[w.tab].draw()
 end
 

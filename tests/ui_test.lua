@@ -6,7 +6,59 @@ local Mock = dofile("tests/wowmock.lua")
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
 local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "TrackerBar", "MinimapButton" }
-local CHAR = 0.5 -- average glyph width of a narrow font, in em
+
+-- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
+-- side (0.52 em on average for English text; Arial Narrow is about 0.41).
+local GLYPHS = { [" '.,:;!|()"] = 0.29, ["iljI"] = 0.31, ["tfr-/"] = 0.4, ["scz"] = 0.49, ["mwMW"] = 0.92,
+  ["0123456789+%"] = 0.6 }
+local EM = {}
+for glyphs, width in pairs(GLYPHS) do
+  for glyph in glyphs:gmatch(".") do EM[glyph] = width end
+end
+
+-- Width of one line. A picture in the text is as wide as its markup says, or as the font is high when that is 0.
+local function measure(text, size)
+  local width = 0
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  text = text:gsub("|T[^:|]+:(%d+):?(%d*)[^|]*|t", function(high, wide)
+    local own = tonumber(wide) or tonumber(high)
+    width = width + (own > 0 and own or size) + 2
+    return ""
+  end)
+  for glyph in text:gmatch("[^\128-\191]") do
+    width = width + size * (EM[glyph] or glyph:find("%u") and 0.7 or 0.58)
+  end
+  return width
+end
+
+-- The lines the client would break the text into: at spaces, and inside a word only when it is wider than a line.
+local function wrapped(text, size, width)
+  local lines, line = {}, nil
+  for word in text:gmatch("%S+") do
+    local longer = line and line .. " " .. word or word
+    if line and measure(longer, size) > width then
+      lines[#lines + 1], line = line, word
+    else
+      line = longer
+    end
+    while measure(line, size) > width do
+      local n = #line
+      while n > 1 and measure(line:sub(1, n), size) > width do n = n - 1 end
+      lines[#lines + 1], line = line:sub(1, n), line:sub(n + 1)
+    end
+  end
+  lines[#lines + 1] = line or ""
+  return lines
+end
+
+-- Text as the player reads it: coin pictures as letters, colours left out.
+local function plain(text)
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+  text = text:gsub("([%d,]+)|TInterface\\MoneyFrame\\UI%-(%a)%a+Icon[^|]*|t", function(n, coin)
+    return n:gsub(",", "") .. coin:lower()
+  end)
+  return text
+end
 
 local ANCHOR = {
   TOPLEFT = { 0, 0 }, TOP = { 0.5, 0 }, TOPRIGHT = { 1, 0 }, LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 },
@@ -51,14 +103,25 @@ function Region:SetScript(name, fn) self.scripts[name] = fn end
 function Region:SetEnabled(enabled) self.enabled = enabled end
 function Region:IsEnabled() return self.enabled end
 function Region:SetText(text) self.text = tostring(text) end
-function Region:SetFont(_, size) self.size = size end
+function Region:SetFont(file, size, flags) self.font, self.size, self.flags = file, size, flags end
+function Region:GetText() return self.text ~= "" and self.text or nil end
+function Region:GetUnboundedStringWidth() return measure(self.text, self.size) end
+function Region:SetTextColor(r, g, b) self.color = { r, g, b } end
+function Region:SetColorTexture(r, g, b) self.fill, self.texture = { r, g, b }, nil end
 function Region:SetWordWrap(wrap) self.wrap = wrap end
 function Region:SetMaxLines(lines) self.maxLines = lines end
 function Region:GetStringHeight()
-  local lines = self.wrap and math.max(1, math.ceil(#self.text * self.size * CHAR / self.w)) or 1
+  local lines = self.wrap and #wrapped(self.text, self.size, self.w) or 1
   return math.min(lines, self.maxLines or lines) * math.ceil(self.size * 1.15)
 end
-function Region:CreateTexture() return region("Texture", self) end
+function Region:SetJustifyH(justify) self.justify = justify end
+function Region:SetStartPoint(_, _, x, y) self.from = { x, y } end
+function Region:SetEndPoint(_, _, x, y) self.to = { x, y } end
+function Region:CreateTexture(_, layer)
+  local r = region("Texture", self)
+  r.layer = layer
+  return r
+end
 function Region:CreateFontString() return region("FontString", self) end
 function Region:CreateLine() return region("Line", self) end
 function Region:SetScale(scale) self.scale = scale end
@@ -68,8 +131,7 @@ function Region:GetEffectiveScale() return self.effectiveScale or 1 end
 function Region:SetTexture(texture) self.texture = texture end
 for _, name in ipairs({ "SetFrameStrata", "SetToplevel", "EnableMouse", "SetMovable", "SetClampedToScreen",
   "SetDontSavePosition", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
-  "SetFrameLevel", "SetHighlightTexture", "SetTexCoord", "SetColorTexture", "SetTextColor", "SetJustifyH", "SetJustifyV", "SetThickness", "SetStartPoint",
-  "SetEndPoint" }) do
+  "SetFrameLevel", "SetHighlightTexture", "SetTexCoord", "SetJustifyV", "SetThickness" }) do
   Region[name] = function() end
 end
 
@@ -113,7 +175,7 @@ end
 
 local function allText(window)
   local parts = {}
-  for _, r in ipairs(strings(window)) do parts[#parts + 1] = r.text end
+  for _, r in ipairs(strings(window)) do parts[#parts + 1] = plain(r.text) end
   return table.concat(parts, "\n")
 end
 
@@ -128,22 +190,26 @@ local function overlap(a, b, window)
   return ax < bx + bw - 0.5 and bx < ax + aw - 0.5 and ay < by + bh - 0.5 and by < ay + ah - 0.5
 end
 
--- No two texts, and no text and foreign button, share space; nothing leaves the window; no amount is cut off.
+-- No two texts, no text and foreign button or icon share space; nothing leaves the window or the frame it is in;
+-- no line is cut off; nothing is smaller than 14; no amount is written with letters.
 local function layout(window, label)
   local texts = strings(window)
   for i, a in ipairs(texts) do
     local x, y, w, tall = rect(a, window)
-    local where = label .. ": " .. a.text
+    local where = label .. ": " .. plain(a.text)
     assert(x >= -0.5 and y >= -0.5 and x + w <= window.w + 0.5 and y + tall <= window.h + 0.5, "outside " .. where)
-    if not a.wrap and a.text:find("%d[gs]") and #a.text < 24 then
-      assert(#a.text * a.size * CHAR <= a.w, "cut off " .. where)
-    end
+    local px, py, pw, ph = rect(a.parent, window)
+    assert(x >= px - 0.5 and y >= py - 0.5 and x + w <= px + pw + 0.5 and y + tall <= py + ph + 0.5,
+      "outside its frame " .. where)
+    assert(a.size >= 14, "too small " .. where)
+    assert(a.wrap or measure(a.text, a.size) <= a.w, "cut off " .. where)
+    assert(not a.text:find("%f[%w]%d+[gsc]%f[%W]"), "amount in letters " .. where)
     for j = i + 1, #texts do
-      assert(not overlap(a, texts[j], window), "overlap " .. where .. " / " .. texts[j].text)
+      assert(not overlap(a, texts[j], window), "overlap " .. where .. " / " .. plain(texts[j].text))
     end
     for _, b in ipairs(regions) do
-      if b.kind == "Button" and within(b, window) and visible(b) and not within(a, b) then
-        assert(not overlap(a, b, window), "text over a button " .. where)
+      if (b.kind == "Button" or b.SetItem) and within(b, window) and visible(b) and not within(a, b) then
+        assert(not overlap(a, b, window), "text over a button or icon " .. where)
       end
     end
   end
@@ -159,7 +225,7 @@ local function button(window, label)
   for _, r in ipairs(regions) do
     if r.kind == "Button" and (not window or within(r, window)) and visible(r) then
       for _, s in ipairs(regions) do
-        if s.kind == "FontString" and s.parent == r and s.text:find("^" .. label) then return r end
+        if s.kind == "FontString" and s.parent == r and plain(s.text):find("^" .. label) then return r end
       end
     end
   end
@@ -183,7 +249,7 @@ local function boot(db)
   end
   _G.UIParent = region("Frame")
   UIParent.w, UIParent.h = 1366, 768
-  _G.NumberFontNormal = { GetFont = function() return "Fonts\\ARIALN.TTF" end }
+  _G.GameFontNormal = { GetFont = function() return "Fonts\\FRIZQT__.TTF" end }
   _G.C_Timer = { After = function(seconds, fn) timers[#timers + 1] = { m.clock + seconds, fn } end }
   _G.UISpecialFrames, _G.SlashCmdList, _G.tinsert = {}, {}, table.insert
   _G.Minimap = region("Frame", UIParent)
@@ -280,12 +346,12 @@ local function open(ns, m)
 end
 
 local function everyView(m, label)
-  for _, mode in ipairs({ "Stay in town", "Go farming" }) do
+  for _, mode in ipairs({ "In town", "Farming" }) do
     click(panel(), mode)
     m.wait()
     layout(panel(), label .. " panel " .. mode)
   end
-  click(panel(), "Stay in town")
+  click(panel(), "In town")
   m.wait()
   for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries" }) do
     click(auction(), tab)
@@ -327,7 +393,7 @@ end
 
 -- True when the client would show the whole string.
 local function whole(s)
-  local lines = math.ceil(#s.text * s.size * CHAR / s.w)
+  local lines = s.wrap and #wrapped(s.text, s.size, s.w) or math.ceil(measure(s.text, s.size) / s.w)
   return lines <= (s.wrap and (s.maxLines or lines) or 1)
 end
 
@@ -349,6 +415,284 @@ test("page totals only add up what the carried gold pays for together", function
   has(auction(), "Spend about 20s to make about 20s,")
 end)
 
+-- One item a vendor pays 200 for, 50 of them listed at 100.
+local function vendorDeal(ns, m, money)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  ns.App.db.items[1] = { name = "Thing", vendor = 200, stack = 20, bind = 0, commodity = true }
+  market.latest[1] = { t = m.now, qty = 50, tiers = { { 100, 50 } } }
+  market.lastScan = m.now
+  m.money = money
+  open(ns, m)
+  return market
+end
+
+local function setMoney(ns, m, money)
+  m.money = money
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+end
+
+test("a quote survives a gold change that still covers it, and pays what it showed", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  click(auction(), "Buy 10 for")
+  setMoney(ns, m, 1100)
+  assert(button(auction(), "Asking for a price"), "still waiting")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  for _, money in ipairs({ 1200, 1000, 1000000 }) do
+    setMoney(ns, m, money)
+    assert(button(auction(), "Confirm 10s$"), "quote kept at " .. money)
+    eq(m.count("CancelCommoditiesPurchase"), 0)
+  end
+  layout(auction(), "kept quote")
+  click(auction(), "Confirm ")
+  eq(m.calls[#m.calls], { "ConfirmCommoditiesPurchase", 1, 10 })
+end)
+
+test("a quote is cancelled when the gold no longer covers it", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  setMoney(ns, m, 900)
+  has(auction(), "Your gold no longer covers the total")
+  eq(m.count("CancelCommoditiesPurchase"), 1)
+  eq(button(auction(), "Confirm "), nil)
+end)
+
+test("a changed listing cancels the purchase, also when the gold changed with it", function()
+  for _, money in ipairs({ 1000, 1500 }) do
+    local ns, m = boot()
+    local market = vendorDeal(ns, m, 1000)
+    click(auction(), "Buy 10 for")
+    market.latest[1].tiers = { { 150, 50 } }
+    setMoney(ns, m, money)
+    has(auction(), "Prices changed, so the purchase was cancelled.")
+    eq(m.count("CancelCommoditiesPurchase"), 1)
+  end
+end)
+
+test("a quote above the carried gold cannot be confirmed", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  click(auction(), "Buy 10 for")
+  m.money = 999
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  has(auction(), "Your gold does not cover the total.")
+  eq(button(auction(), "Confirm "), nil)
+
+  -- The gold drops after the quote and before the next redraw.
+  setMoney(ns, m, 1000)
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  m.money = 999
+  click(auction(), "Confirm ")
+  m.wait()
+  eq(m.count("ConfirmCommoditiesPurchase"), 0)
+  has(auction(), "Your gold does not cover the total.")
+end)
+
+-- Two crafts that both want ten of item 1, of which `held` are owned.
+local function sharedStock(ns, m, held)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local char = ns.App.char()
+  for id = 1, 5 do
+    ns.App.db.items[id] = { name = "Thing " .. id, vendor = id > 3 and 20000 or 1, stack = 20, bind = 0, commodity = true }
+  end
+  for id = 2, 3 do market.latest[id] = { t = m.now, qty = 10, tiers = { { 500, 10 } } } end
+  for id = 4, 5 do
+    char.recipes[id] = { id = id, name = "R", profession = "Alchemy", itemID = id, min = 1, max = 1,
+      reagents = { { 1, 10 }, { id - 2, 10 } } }
+  end
+  market.lastScan = m.now
+  m.bags[1] = held
+end
+
+test("page totals count own materials for one play only", function()
+  local ns, m = boot()
+  sharedStock(ns, m, 10)
+  open(ns, m)
+  eq(#ns.App.plays().ranked, 2)
+  local first = ns.App.plays().ranked[1]
+  has(auction(), "Spend about 50s to make about " .. ns.Format.money(first.gain) .. ",")
+end)
+
+test("gold as the limit is named beside the gold carried", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  has(auction(), "You have 10s")
+  has(auction(), ns.Deals.NO_GOLD)
+  setMoney(ns, m, 1000000)
+  eq(allText(auction()):find(ns.Deals.NO_GOLD, 1, true), nil)
+end)
+
+-- The amount a text shows, in copper.
+local function shown(s)
+  local total = 0
+  for n, unit in plain(s.text):gmatch("(%d+)([gsc])") do total = total + n * ({ g = 10000, s = 100, c = 1 })[unit] end
+  return total
+end
+
+-- The three figures under "You spend", "You get back" and "Profit" in the window.
+local function figures(window)
+  local found = {}
+  for _, r in ipairs(regions) do
+    if r.values and within(r, window) and visible(r) then
+      for i, value in ipairs(r.values) do found[i] = shown(value) end
+    end
+  end
+  eq(#found, 3, "one card with three figures")
+  return found[1], found[2], found[3]
+end
+
+test("spend and profit add up to what comes back, for every kind of play", function()
+  local seen = {}
+  local function check(ns, play, window)
+    local spend, back, profit = figures(window)
+    eq(spend + profit, back, play.id .. " adds up")
+    -- What comes back is the sale, less the cut and the allowance: every row that is not a cost of materials.
+    local sale = 0
+    for _, entry in ipairs(play.sum) do
+      if not entry.label:find("^Materials") and entry.label ~= "Purchase" then sale = sale + entry.copper end
+    end
+    near(back, sale, 100, play.id .. " back")
+    near(profit, play.gain, 50, play.id .. " profit")
+    near(spend, play.cash + (play.ownedCost or 0), 50, play.id .. " spend")
+    seen[play.kind] = true
+    if (play.ownedCost or 0) > 0 then
+      seen.owned = true
+      has(window, "of materials you have. You pay " .. ns.Format.money(play.cash))
+    end
+    if (play.vendorCost or 0) > 0 then
+      seen.vendor = true
+      has(window, "to a vendor.")
+    end
+  end
+  local function everyPlay(prepare)
+    local ns, m = boot()
+    prepare(ns, m)
+    open(ns, m)
+    for _, row in ipairs(rows(auction())) do
+      row.scripts.OnClick(row)
+      m.wait()
+      check(ns, row.item.play, auction())
+      layout(auction(), row.item.play.id)
+    end
+    check(ns, ns.App.plays().ranked[1], panel())
+    layout(panel(), "figures")
+  end
+  everyPlay(fill)
+  everyPlay(function(ns, m)
+    fill(ns, m)
+    m.bags[2] = 3
+    ns.App.char().recipes[100].reagents[2] = { 3857, 4 }
+  end)
+  everyPlay(function(ns, m) sharedStock(ns, m, 10) end)
+  for _, kind in ipairs({ "craft", "craftvendor", "cooldown", "flip", "vendorflip", "owned", "vendor" }) do
+    assert(seen[kind], "not covered: " .. kind)
+  end
+end)
+
+local function iconOf(window, itemName)
+  for _, r in ipairs(regions) do
+    if r.kind == "Button" and r.item and within(r, window) and visible(r) and r.item.name == itemName then
+      return r.icon, r.name
+    end
+  end
+end
+
+test("icons and qualities that arrive late replace the question mark in one redraw", function()
+  local ns, m = boot()
+  vendorDeal(ns, m, 1000)
+  local icon, name = iconOf(auction(), "Thing")
+  eq(icon.art.texture, "Interface\\Icons\\INV_Misc_QuestionMark")
+  eq(name.color, { 1, 1, 1 })
+  eq(icon.count.text, "10")
+  -- The name was saved in an earlier session, so only the quality makes the client load the item, once.
+  eq(m.count("RequestLoadItemDataByID"), 1)
+  local frames = frameCount
+  m.icons[1], m.quality[1] = 134000, 2
+  m.fire("ITEM_DATA_LOAD_RESULT", 1, true)
+  m.wait()
+  m.wait()
+  eq(icon.art.texture, 134000)
+  eq(icon.edge.fill, { 0.12, 1, 0 })
+  eq(name.color, { 0.12, 1, 0 })
+  eq(frameCount, frames, "no new frames")
+  timers = {}
+  m.fire("ITEM_DATA_LOAD_RESULT", 1, true)
+  eq(#timers, 0, "a complete item asks for no redraw")
+end)
+
+test("long German names and large sums fit at the smallest docked size", function()
+  local ns, m = boot()
+  fill(ns, m)
+  local names = { "Hervorragender Heiltrank der unermesslichen Erneuerung", "Traumblattblüten des Smaragdgrünen Traums",
+    "Donaudampfschifffahrtsgesellschaftskapitänsmütze", "Großer Machtstein der Wiederherstellung" }
+  for id = 1, 7 do ns.App.db.items[id].name = names[(id - 1) % #names + 1] end
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.latest[2].tiers = { { 123456789, 1 }, { 123456790, 1 }, { 123456791, 1 }, { 123456792, 2 }, { 123456793, 9 },
+    { 123456794, 50 } }
+  for i = 0, 11 do
+    market.history[1][ns.App.day() - i].low = 1234567890
+  end
+  market.latest[1].tiers = { { 1234567890, 50 } }
+  ns.App.char().recipes[100].reagents[2] = { 3857, 4 }
+  m.bags[2] = 1
+  m.money = 1234567890
+  _G.AuctionHouseFrame = region("Frame")
+  AuctionHouseFrame.w, AuctionHouseFrame.h, AuctionHouseFrame.right = 800, 538, 600
+  open(ns, m)
+  eq(auction().w, 760)
+  has(auction(), "You have 123456g")
+  for _, tab in ipairs({ "What to buy", "Price timing", "Discoveries" }) do
+    click(auction(), tab)
+    m.wait()
+    for _, row in ipairs(rows(auction())) do
+      row.scripts.OnClick(row)
+      m.wait()
+      layout(auction(), tab .. " " .. tostring(row.item.key))
+    end
+  end
+  layout(panel(), "German panel")
+  click(panel(), "Farming")
+  m.wait()
+  layout(panel(), "German farms")
+  click(panel(), "Start")
+  ns.LootTracker.farm.name = names[1]
+  ns.LootTracker.session:money(123456789)
+  m.wait(4000)
+  layout(named("CoinwiseTracker"), "German tracker")
+end)
+
+test("the colour blind setting keeps the letters", function()
+  local ns, m = boot()
+  m.colorblind = true
+  vendorDeal(ns, m, 1000)
+  local found = false
+  for _, s in ipairs(strings(auction())) do
+    assert(not s.text:find("|T", 1, true), s.text)
+    found = found or s.text == "You have 10s"
+  end
+  eq(found, true)
+end)
+
+test("a reason to not scan appears on the panel at once", function()
+  local ns, m = boot()
+  fill(ns, m)
+  open(ns, m)
+  m.throttleReady = false
+  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = nil
+  SlashCmdList.COINWISE("scan")
+  m.wait()
+  has(panel(), "The auction house is busy.")
+  layout(panel(), "scan refused")
+end)
+
 test("empty views say what to do", function()
   local ns, m = boot()
   open(ns, m)
@@ -368,8 +712,8 @@ test("filled views fit their windows with long names and large values", function
   fill(ns, m)
   open(ns, m)
   everyView(m, "filled")
-  has(auction(), "Listed now, cheapest first")
-  has(auction(), "How sure is this?")
+  has(auction(), "Listed now")
+  has(auction(), ns.App.plays().first[1].sure)
   has(panel(), "Cooldown ready")
   click(auction(), "Price timing")
   m.wait()
@@ -377,7 +721,7 @@ test("filled views fit their windows with long names and large values", function
   has(auction(), "By day.")
   click(auction(), "Discoveries")
   m.wait()
-  has(auction(), "Based on")
+  has(auction(), "Evidence: ")
 end)
 
 test("every price item and discovery fits when selected", function()
@@ -443,7 +787,7 @@ test("Show selects the item of the play it was pressed on, also when plays share
   local top = ns.App.plays().ranked[1]
   click(panel(), "Show")
   m.wait()
-  has(auction(), ns.App.db.items[top.buys[1].itemID].name .. " x " .. top.buys[1].qty)
+  has(auction(), top.buys[1].qty .. "\n" .. ns.App.db.items[top.buys[1].itemID].name)
   has(auction(), top.reason)
 end)
 
@@ -672,7 +1016,7 @@ end)
 test("mode and minutes persist", function()
   local ns = boot()
   ns.Panel.toggle()
-  click(panel(), "Go farming")
+  click(panel(), "Farming")
   click(panel(), "2 hours")
   local db = ns.App.db
   eq(db.settings.mode, "farm")
@@ -735,7 +1079,7 @@ test("the tracker shows an early figure, then pauses and stops", function()
   local ns, m = boot()
   fill(ns, m)
   ns.Panel.toggle()
-  click(panel(), "Go farming")
+  click(panel(), "Farming")
   m.wait()
   click(panel(), "Start")
   local bar = named("CoinwiseTracker")
@@ -776,7 +1120,7 @@ test("a weekly pattern shows its days and a reminder", function()
     if r.kind == "Button" and r.item and r.item.key == 4 and visible(r) then r.scripts.OnClick(r) end
   end
   m.wait()
-  has(auction(), "Compared with its usual price")
+  has(auction(), "By day, against its usual price")
   has(auction(), "weeks.")
   click(auction(), "Remind me on")
   m.wait()
@@ -811,7 +1155,7 @@ test("one change plans once for both windows, and hidden windows plan nothing", 
   ns.Ranker.plays = function(args) plans = plans + 1 return plays(args) end
   ns.Scout.find = function(args) finds = finds + 1 return discoveries(args) end
   open(ns, m)
-  for _, mode in ipairs({ "Stay in town", "Go farming" }) do
+  for _, mode in ipairs({ "In town", "Farming" }) do
     click(panel(), mode)
     m.wait()
     plans = 0
@@ -927,13 +1271,13 @@ test("long farm names, play titles and reasons are shown whole", function()
   check(auction(), reason)
   eq(found, 2, "both reasons shown")
   check(auction(), longest)
-  click(panel(), "Go farming")
+  click(panel(), "Farming")
   m.wait()
   found = 0
   check(panel(), longest)
   assert(found > 0, "farm name shown")
   layout(panel(), "long farm")
-  click(panel(), "Stay in town")
+  click(panel(), "In town")
   m.wait()
   check(panel(), longest)
   layout(panel(), "long titles")

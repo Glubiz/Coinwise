@@ -5,6 +5,12 @@ ns.Items = Items
 
 local requested = {}
 
+local function request(id)
+  if requested[id] then return end
+  requested[id] = true
+  C_Item.RequestLoadItemDataByID(id)
+end
+
 function Items.get(id)
   local known = ns.App.db.items[id]
   if known and known.name then return known end
@@ -14,10 +20,15 @@ function Items.get(id)
     ns.App.db.items[id] = item
     return item
   end
-  if requested[id] then return nil end
-  requested[id] = true
-  C_Item.RequestLoadItemDataByID(id)
+  request(id)
   return nil
+end
+
+-- Icon and quality; either is nil until the client has the item.
+function Items.look(id)
+  local quality = C_Item.GetItemQualityByID(id)
+  if not quality then request(id) end
+  return C_Item.GetItemIconByID(id), quality
 end
 
 -- Stack size is only a guess until the auction house has answered, so the guess is not saved.

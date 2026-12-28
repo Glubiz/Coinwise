@@ -4,14 +4,21 @@ local Theme = {}
 ns.Theme = Theme
 
 local COLORS = {
-  panel = "171c24", raised = "232b36", control = "2a323e", line = "343d4a", accent = "7cc4ff", ink = "10151c",
-  text = "ffffff", secondary = "b3bcc8", chart = "3d8fd6", above = "d9752e", band = "303a48", rest = "465262",
+  window = "10151d", edge = "45536a", card = "1d2531", line = "364254", control = "2b3646", accent = "ffcb47",
+  ink = "1c1503", text = "ffffff", secondary = "c3ccd9", profit = "55dd8e", warn = "ff9d7a",
+  chart = "5aa9ec", above = "e5894a",
 }
+-- background, edge and label of each button style; "plain" has only a label.
+local STYLES = {
+  accent = { "accent", "accent", "ink" }, control = { "control", "edge", "text" },
+  tab = { "card", "card", "text" }, selected = { "card", "card", "accent" },
+}
+local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local STALE_SECONDS = 3600
 local NAME_SECONDS = 1
 local scanWidgets = {}
--- Items drawn without a name, so that only their arrival redraws.
-local unnamed = {}
+-- Items drawn without a name or quality, so that only their arrival redraws.
+local waiting = {}
 Theme.scan = { running = false }
 
 function Theme.rgb(name)
@@ -24,22 +31,43 @@ function Theme.place(region, parent, x, y)
   region:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
 end
 
-function Theme.fill(frame, color, layer)
-  local texture = frame:CreateTexture(nil, layer or "BACKGROUND")
-  texture:SetColorTexture(Theme.rgb(color))
-  texture:SetAllPoints(frame)
-  return texture
+-- A filled frame with a border, which highlight() can recolour.
+function Theme.surface(frame, color, edge)
+  frame.edge = frame:CreateTexture(nil, "BACKGROUND")
+  frame.edge:SetAllPoints(frame)
+  frame.bg = frame:CreateTexture(nil, "BORDER")
+  frame.bg:SetColorTexture(Theme.rgb(color))
+  Theme.highlight(frame, edge, 1)
+end
+
+function Theme.highlight(frame, edge, thickness)
+  frame.edge:SetColorTexture(Theme.rgb(edge))
+  frame.bg:ClearAllPoints()
+  frame.bg:SetPoint("TOPLEFT", frame, "TOPLEFT", thickness, -thickness)
+  frame.bg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -thickness, thickness)
+end
+
+function Theme.card(parent, width, height)
+  local card = CreateFrame("Frame", nil, parent)
+  card:SetSize(width, height)
+  Theme.surface(card, "card", "card")
+  return card
 end
 
 function Theme.color(text, color)
   text:SetTextColor(Theme.rgb(color))
 end
 
+-- Part of a string in another colour.
+function Theme.paint(text, color)
+  return "|cff" .. COLORS[color] .. text .. "|r"
+end
+
 -- Every string has a width: one line is cut off by the client, wrapped text grows downwards.
 function Theme.text(parent, size, color, width, wrap, justify)
   local text = parent:CreateFontString(nil, "OVERLAY")
-  -- The number font is Arial Narrow on Latin clients and a readable file elsewhere.
-  text:SetFont((NumberFontNormal:GetFont()), size, "")
+  -- Friz Quadrata on Latin clients; other clients name their own readable file here.
+  text:SetFont((GameFontNormal:GetFont()), size, "")
   Theme.color(text, color)
   text:SetWidth(width)
   text:SetWordWrap(wrap == true)
@@ -49,11 +77,15 @@ function Theme.text(parent, size, color, width, wrap, justify)
 end
 
 local function paint(button)
-  local style, enabled = button.style, button:IsEnabled()
-  button.bg:SetColorTexture(Theme.rgb(enabled and style or "control"))
-  button.bg:SetShown(style ~= "panel")
-  local ink = style == "accent" and "ink" or "text"
-  Theme.color(button.label, enabled and ink or "secondary")
+  local style = STYLES[button.style]
+  local enabled = button:IsEnabled()
+  button.bg:SetShown(style ~= nil)
+  button.edge:SetShown(style ~= nil)
+  button.under:SetShown(button.style == "selected")
+  if not style then return end
+  button.bg:SetColorTexture(Theme.rgb(enabled and style[1] or "card"))
+  button.edge:SetColorTexture(Theme.rgb(enabled and style[2] or "line"))
+  Theme.color(button.label, enabled and style[3] or "secondary")
 end
 
 local function setStyle(button, style)
@@ -73,7 +105,11 @@ end
 function Theme.button(parent, width, height, style, label, onClick)
   local button = CreateFrame("Button", nil, parent)
   button:SetSize(width, height)
-  button.bg = Theme.fill(button, "control")
+  Theme.surface(button, "control", "edge")
+  button.under = button:CreateTexture(nil, "ARTWORK")
+  button.under:SetColorTexture(Theme.rgb("accent"))
+  button.under:SetSize(width, 3)
+  button.under:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
   button.label = Theme.text(button, 16, "text", width - 8, false, "CENTER")
   button.label:SetPoint("CENTER", button, "CENTER", 0, 0)
   button.style = style
@@ -84,23 +120,176 @@ function Theme.button(parent, width, height, style, label, onClick)
   return button
 end
 
-function Theme.gain(copper)
-  if copper < 0 then return ns.Format.money(copper) end
-  return "+" .. ns.Format.money(copper)
+-- A row of tabs; select() marks one of them.
+function Theme.tabs(parent, labels, width, height, onClick)
+  local tabs = {}
+  for i, label in ipairs(labels) do
+    tabs[i] = Theme.button(parent, width, height, "tab", label, function() onClick(i) end)
+  end
+  function tabs.select(index)
+    for i, tab in ipairs(tabs) do tab:SetStyle(i == index and "selected" or "tab") end
+  end
+  return tabs
+end
+
+local COPPER = { g = 10000, s = 100, c = 1 }
+
+-- Amounts such as "12g 50s" become coin icons, or letters again in the client's colour blind mode.
+function Theme.coins(text)
+  return (text:gsub("%f[%w](%d+)([gsc])%f[%W]", function(n, unit)
+    return GetMoneyString(tonumber(n) * COPPER[unit], true)
+  end))
+end
+
+function Theme.money(copper)
+  return Theme.coins(ns.Format.money(copper))
+end
+
+-- Whole gold from 100g on, for places with little room.
+function Theme.shortMoney(copper)
+  if copper >= 1000000 then copper = math.floor(copper / 10000) * 10000 end
+  return Theme.money(copper)
+end
+
+function Theme.setGain(text, copper)
+  text:SetText((copper > 0 and "+" or "") .. Theme.shortMoney(copper))
+  Theme.color(text, copper < 0 and "warn" or "profit")
+end
+
+local function track(itemID)
+  local known = ns.Items.get(itemID)
+  local icon, quality = ns.Items.look(itemID)
+  waiting[itemID] = not (known and quality) or nil
+  return icon, quality
 end
 
 function Theme.name(P, itemID)
-  unnamed[itemID] = not ns.Items.get(itemID) or nil
+  track(itemID)
   return P:name(itemID)
+end
+
+function Theme.nameColor(text, itemID)
+  local _, quality = track(itemID)
+  if not quality then return Theme.color(text, "text") end
+  local r, g, b = C_Item.GetItemQualityColor(quality)
+  text:SetTextColor(r, g, b)
+end
+
+local function setItem(icon, itemID, qty)
+  local file, quality
+  if itemID then file, quality = track(itemID) end
+  icon.art:SetTexture(file or QUESTION)
+  if quality then
+    local r, g, b = C_Item.GetItemQualityColor(quality)
+    icon.edge:SetColorTexture(r, g, b)
+  else
+    icon.edge:SetColorTexture(Theme.rgb("edge"))
+  end
+  icon.count:SetText(qty or "")
+end
+
+-- A pile of coins, for what is not about one item.
+local function setCoin(icon)
+  icon:SetItem(nil)
+  icon.art:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
+end
+
+-- An item's picture in a border of its quality, with a quantity in the corner.
+function Theme.icon(parent, size)
+  local icon = CreateFrame("Frame", nil, parent)
+  icon:SetSize(size, size)
+  Theme.surface(icon, "card", "edge")
+  icon.art = icon:CreateTexture(nil, "ARTWORK")
+  icon.art:SetPoint("TOPLEFT", icon, "TOPLEFT", 2, -2)
+  icon.art:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -2, 2)
+  -- Cuts off the frame painted into the icon files.
+  icon.art:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  icon.count = Theme.text(icon, 15, "text", size - 6, false, "RIGHT")
+  icon.count:SetFont((GameFontNormal:GetFont()), 15, "OUTLINE")
+  icon.count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -3, 3)
+  icon.SetItem, icon.SetCoin = setItem, setCoin
+  return icon
+end
+
+-- What a play costs, returns and earns, rounded so that the shown figures add up. Own materials count as spent.
+function Theme.figures(play)
+  local spend, profit = play.cash + (play.ownedCost or 0), play.gain
+  if spend + profit >= 10000 then
+    spend, profit = math.floor((spend + 50) / 100) * 100, math.floor((profit + 50) / 100) * 100
+  end
+  return spend, spend + profit, profit
+end
+
+-- The materials that are not simply bought at the auction house, in one line; "" when there are none.
+function Theme.figuresNote(play)
+  local owned, vendor = play.ownedCost or 0, play.vendorCost or 0
+  if owned > 0 then
+    local text = "Counts " .. Theme.money(owned) .. " of materials you have. You pay " .. Theme.money(play.cash)
+    if vendor > 0 then text = text .. ", " .. Theme.money(vendor) .. " of it to a vendor" end
+    return text .. "."
+  end
+  return vendor > 0 and (Theme.money(vendor) .. " of this goes to a vendor.") or ""
+end
+
+local FIGURE_SIZES = { 20, 18, 16, 14 }
+
+local function setFigures(card, play)
+  local amounts = { Theme.figures(play) }
+  for i, value in ipairs(card.values) do value:SetText(Theme.money(amounts[i])) end
+  Theme.color(card.values[3], amounts[3] < 0 and "warn" or "profit")
+  -- Large sums get smaller digits rather than being cut off.
+  for _, size in ipairs(FIGURE_SIZES) do
+    local fits = true
+    for _, value in ipairs(card.values) do
+      value:SetFont((GameFontNormal:GetFont()), size, "")
+      fits = fits and value:GetUnboundedStringWidth() <= value:GetWidth()
+    end
+    if fits then return end
+  end
+end
+
+Theme.FIGURES_HEIGHT = 62
+
+-- "You spend, You get back, Profit" side by side.
+function Theme.figuresCard(parent, width)
+  local card = Theme.card(parent, width, Theme.FIGURES_HEIGHT)
+  local column = math.floor((width - 16) / 3)
+  card.values = {}
+  for i, title in ipairs({ "You spend", "You get back", "Profit" }) do
+    local label = Theme.text(card, 15, "secondary", column - 6)
+    label:SetText(title)
+    Theme.place(label, card, 12 + (i - 1) * column, 10)
+    card.values[i] = Theme.text(card, 20, "text", column - 6)
+    Theme.place(card.values[i], card, 12 + (i - 1) * column, 32)
+  end
+  card.SetPlay = setFigures
+  return card
+end
+
+-- Places regions below each other.
+function Theme.flow(parent, x)
+  local flow = { y = 0 }
+  function flow.put(region, height, gap, shift)
+    Theme.place(region, parent, x + (shift or 0), flow.y)
+    region:Show()
+    flow.y = flow.y + height + (gap or 0)
+  end
+  -- Shows the text when there is any.
+  function flow.say(text, value, gap)
+    text:SetText(value or "")
+    text:SetShown(value ~= nil and value ~= "")
+    if text:IsShown() then flow.put(text, text:GetStringHeight(), gap or 6) end
+  end
+  return flow
 end
 
 function Theme.age()
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   if not market.lastScan then return "No scan yet", "secondary" end
   local old = time() - market.lastScan
-  local text = old < 60 and "Prices just scanned" or ("Prices " .. ns.Format.duration(old) .. " old")
-  if old > STALE_SECONDS then return text .. ", scan again", "above" end
-  return text, "secondary"
+  local ago = ns.Format.ago(old)
+  if old > STALE_SECONDS then return ago:gsub(" ago$", " old") .. ", scan again", "warn" end
+  return "Scanned " .. ago, "secondary"
 end
 
 local function updateScan(widget)
@@ -125,7 +314,12 @@ local function updateScan(widget)
 end
 
 local function updateScans()
-  for _, widget in ipairs(scanWidgets) do updateScan(widget) end
+  for _, widget in ipairs(scanWidgets) do
+    local before = widget.note:GetText()
+    updateScan(widget)
+    -- A note that takes up room only when there is one needs a new layout.
+    if widget.changed and widget.note:GetText() ~= before then widget.changed() end
+  end
 end
 
 function Theme.startScan()
@@ -137,8 +331,8 @@ end
 
 -- A scan button with the line under or beside it that says why it cannot run or why it failed.
 function Theme.scanWidget(parent, noteWidth)
-  local widget = { button = Theme.button(parent, 120, 36, "control", "Scan", Theme.startScan),
-    note = Theme.text(parent, 14, "secondary", noteWidth, true), update = updateScan }
+  local widget = { button = Theme.button(parent, 124, 36, "control", "Scan", Theme.startScan),
+    note = Theme.text(parent, 15, "secondary", noteWidth, true), update = updateScan }
   scanWidgets[#scanWidgets + 1] = widget
   return widget
 end
@@ -187,10 +381,10 @@ function Theme.watch(window, draw, seconds)
   end
   ns.Events.on("AUCTION_HOUSE_SHOW", request)
   ns.Events.on("AUCTION_HOUSE_CLOSED", request)
-  -- Names arrive late and in bursts: one redraw a second at most, and none for items not on screen.
+  -- Names and qualities arrive late and in bursts: one redraw a second at most, and none for items not on screen.
   local namedAt, nameQueued = 0, false
   ns.Events.on("ITEM_DATA_LOAD_RESULT", function(itemID, success)
-    if not success or not unnamed[itemID] or nameQueued or Theme.scan.running or not window:IsShown() then return end
+    if not success or not waiting[itemID] or nameQueued or Theme.scan.running or not window:IsShown() then return end
     nameQueued = true
     C_Timer.After(math.max(0, namedAt + NAME_SECONDS - GetTime()), function()
       nameQueued, namedAt = false, GetTime()
@@ -218,7 +412,7 @@ function Theme.window(name, width, height, key, point)
   window:SetClampedToScreen(true)
   window:SetDontSavePosition(true)
   window:RegisterForDrag("LeftButton")
-  Theme.fill(window, "panel")
+  Theme.surface(window, "window", "edge")
   window:SetScript("OnDragStart", window.StartMoving)
   window:SetScript("OnDragStop", function()
     window:StopMovingOrSizing()
@@ -235,23 +429,25 @@ function Theme.window(name, width, height, key, point)
   return window
 end
 
+-- The list on the left and the detail beside it: list width, detail position and detail width.
+function Theme.split(width, pad)
+  local left = math.floor((width - 2 * pad) * 0.41)
+  return left, pad + left + 20, width - 2 * pad - left - 20
+end
+
 -- A column of reused rows, scrolled with the mouse wheel.
 function Theme.list(parent, width, rowHeight, count, build, fill)
   local list = { rows = {}, items = {}, offset = 0 }
   local frame = CreateFrame("Frame", nil, parent)
   frame:SetSize(width, count * (rowHeight + 6) + 20)
   list.frame = frame
-  list.more = Theme.text(frame, 14, "secondary", width)
+  list.more = Theme.text(frame, 15, "secondary", width)
   Theme.place(list.more, frame, 0, count * (rowHeight + 6))
   for i = 1, count do
     local row = CreateFrame("Button", nil, frame)
     row:SetSize(width, rowHeight)
     Theme.place(row, frame, 0, (i - 1) * (rowHeight + 6))
-    row.border = Theme.fill(row, "raised")
-    local inner = row:CreateTexture(nil, "BORDER")
-    inner:SetColorTexture(Theme.rgb("raised"))
-    inner:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -2)
-    inner:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -2, 2)
+    Theme.surface(row, "card", "line")
     build(row, width)
     list.rows[i] = row
   end
@@ -263,7 +459,8 @@ function Theme.list(parent, width, rowHeight, count, build, fill)
       row:SetShown(item ~= nil)
       if item then
         row.item = item
-        row.border:SetColorTexture(Theme.rgb(item.key == list.selected and "accent" or "raised"))
+        local selected = item.key == list.selected
+        Theme.highlight(row, selected and "accent" or "line", selected and 2 or 1)
         fill(row, item)
       end
     end

@@ -11,7 +11,7 @@ read_globals = {
   "GetCurrentRegion", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "GetMerchantItemID",
   "GetMerchantNumItems", "GetMoney", "GetNumLootItems", "GetProfessionInfo", "GetProfessions", "GetRealmName",
   "GetSubZoneText", "GetTime", "hooksecurefunc", "IsInInstance", "issecretvalue", "time", "UiMapPoint",
-  "UIParent", "UnitFactionGroup", "UnitGUID", "UnitLevel", "UnitName", "C_Timer", "NumberFontNormal", "tinsert",
+  "UIParent", "UnitFactionGroup", "UnitGUID", "UnitLevel", "UnitName", "C_Timer", "GameFontNormal", "GetMoneyString", "tinsert",
   "UISpecialFrames", "GameTooltip", "GetCursorPosition", "Minimap",
 }
 

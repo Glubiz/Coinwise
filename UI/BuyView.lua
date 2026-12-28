@@ -2,13 +2,14 @@ local _, ns = ...
 
 local Theme = ns.Theme
 
-local PAD = 20
-local TIERS, SUMS, SKIPS = 6, 6, 3
-local ROW_HEIGHT = 88
+local PAD = 18
+local TIERS, TIER_HEIGHT, LEAST_TIERS, SKIPS = 6, 22, 3, 3
+local ROW_HEIGHT, LIST_TOP = 84, 74
 
 local list, request, wanted
-local w = { tiers = {}, sums = {}, skips = {} }
--- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done".
+local w = { tiers = {}, skips = {} }
+-- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done"; item is the list entry it
+-- was started from and money the gold carried then.
 local buying = {}
 -- A purchase whose outcome is unknown: {itemID=, text=, seen=}. Outlives the window.
 local unknown
@@ -31,28 +32,42 @@ end
 local function percentBelow(P, itemID)
   local usual, low = P:usual(itemID), P:low(itemID)
   if not low or not usual or usual.n < 5 or low >= usual.mid then return nil end
-  return math.floor((1 - low / usual.mid) * 100 + 0.5) .. "% below usual"
+  return math.floor((1 - low / usual.mid) * 100 + 0.5) .. "% cheaper than usual"
+end
+
+-- What the purchase is for, in a few words.
+local function purpose(P, play)
+  if play.kind == "flip" then return "To resell" end
+  if play.kind == "vendorflip" then return "To sell to a vendor" end
+  return "For " .. Theme.name(P, play.itemID)
 end
 
 local function buildRow(row, width)
-  row.title = Theme.text(row, 17, "text", width - 24, true)
-  row.title:SetMaxLines(2)
-  Theme.place(row.title, row, 12, 8)
-  row.reason = Theme.text(row, 14, "secondary", width - 154, true)
-  row.reason:SetMaxLines(2)
-  Theme.place(row.reason, row, 12, 50)
-  row.gain = Theme.text(row, 17, "accent", 120, false, "RIGHT")
-  Theme.place(row.gain, row, width - 132, 48)
-  row.deal = Theme.text(row, 14, "secondary", 120, false, "RIGHT")
-  Theme.place(row.deal, row, width - 132, 70)
+  row.icon = Theme.icon(row, 46)
+  Theme.place(row.icon, row, 10, 19)
+  row.name = Theme.text(row, 17, "text", width - 78, true)
+  row.name:SetMaxLines(2)
+  row.purpose = Theme.text(row, 15, "secondary", width - 78, true)
+  row.purpose:SetMaxLines(2)
+  row.cost = Theme.text(row, 17, "text", 116, false, "RIGHT")
   row:SetScript("OnClick", function(self) pick(self.item) end)
 end
 
 local function fillRow(row, item)
-  row.title:SetText(item.label)
-  row.reason:SetText(item.play.title)
-  row.gain:SetText((item.repeated and "same " or "") .. Theme.gain(item.play.gain))
-  row.deal:SetText(item.deal)
+  row.icon:SetItem(item.buy.itemID, item.buy.qty)
+  row.name:SetText(item.name)
+  Theme.nameColor(row.name, item.buy.itemID)
+  row.cost:SetText(Theme.money(item.buy.cost))
+  row.purpose:SetText(item.purpose)
+  -- The cost stands beside the second line, which gets the room it leaves.
+  local cost = math.ceil(row.cost:GetUnboundedStringWidth()) + 2
+  row.cost:SetWidth(cost)
+  row.purpose:SetWidth(row:GetWidth() - 86 - cost)
+  local name = row.name:GetStringHeight()
+  local top = math.floor((ROW_HEIGHT - name - row.purpose:GetStringHeight() - 2) / 2)
+  Theme.place(row.name, row, 68, top)
+  Theme.place(row.purpose, row, 68, top + name + 2)
+  Theme.place(row.cost, row, row:GetWidth() - 10 - cost, top + name)
 end
 
 local function clickMain()
@@ -71,7 +86,8 @@ local function clickMain()
   elseif not buying.stage then
     w.message = nil
     if unknown and unknown.itemID ~= itemID then unknown = nil end
-    buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting" }
+    buying = { key = item.key, itemID = itemID, qty = item.buy.qty, maxUnit = item.buy.maxUnit, stage = "waiting",
+      item = item, money = GetMoney() }
     local ok, text = ns.Buyer.start(itemID, buying.qty, buying.maxUnit)
     if not ok then buying, w.message = {}, text end
   end
@@ -93,114 +109,140 @@ end
 
 local function buildBuy(page, width, height, redraw)
   request = redraw
-  local left = math.floor(width * 0.4)
-  local detail = width - left - 2 * PAD
-  local rows = math.max(3, math.floor((height - 76 - 172) / (ROW_HEIGHT + 6)))
-  w.buyTitle = Theme.text(page, 22, "text", left - 2 * PAD)
-  w.buyTitle:SetText("What to buy now")
-  Theme.place(w.buyTitle, page, PAD, 10)
-  w.spend = Theme.text(page, 14, "secondary", left - 2 * PAD, true)
-  Theme.place(w.spend, page, PAD, 38)
-  list = Theme.list(page, left - 2 * PAD, ROW_HEIGHT, rows, buildRow, fillRow)
-  Theme.place(list.frame, page, PAD, 76)
-  w.skipTitle = Theme.text(page, 15, "text", left - 2 * PAD)
-  w.skipTitle:SetText("Leave these today")
-  w.skipTop = 76 + rows * (ROW_HEIGHT + 6) + 22
-  w.page, w.height = page, height
+  local left, x, detail = Theme.split(width, PAD)
+  local rows = math.max(3, math.floor((height - LIST_TOP - 150) / (ROW_HEIGHT + 6)))
+  w.buyTitle = Theme.text(page, 20, "text", 142)
+  w.buyTitle:SetText("Buy now")
+  Theme.place(w.buyTitle, page, PAD, 4)
+  w.have = Theme.text(page, 15, "secondary", left - 142, false, "RIGHT")
+  Theme.place(w.have, page, PAD + 142, 8)
+  w.spend = Theme.text(page, 15, "secondary", left, true)
+  Theme.place(w.spend, page, PAD, 32)
+  list = Theme.list(page, left, ROW_HEIGHT, rows, buildRow, fillRow)
+  Theme.place(list.frame, page, PAD, LIST_TOP)
+  w.skipTitle = Theme.text(page, 17, "accent", left)
+  w.skipTitle:SetText("Skip today")
+  w.skipTop = LIST_TOP + rows * (ROW_HEIGHT + 6) + 20
+  w.page, w.height = page, height - PAD
   Theme.place(w.skipTitle, page, PAD, w.skipTop)
   for i = 1, SKIPS do
-    w.skips[i] = Theme.text(page, 14, "secondary", left - 2 * PAD, true)
+    w.skips[i] = Theme.text(page, 15, "secondary", left, true)
     w.skips[i]:SetMaxLines(4)
   end
 
   local panel = CreateFrame("Frame", nil, page)
   panel:SetSize(detail, height)
-  Theme.place(panel, page, left + PAD, 0)
-  w.detail = panel
-  w.name = Theme.text(panel, 24, "text", detail)
-  Theme.place(w.name, panel, 0, 10)
-  w.why = Theme.text(panel, 15, "secondary", detail, true)
-  w.why:SetMaxLines(3)
-  Theme.place(w.why, panel, 0, 40)
-  w.listed = Theme.text(panel, 15, "text", math.floor(detail / 2))
-  w.listed:SetText("Listed now, cheapest first")
-  Theme.place(w.listed, panel, 0, 98)
-  w.usual = Theme.text(panel, 14, "secondary", math.floor(detail / 2), false, "RIGHT")
-  Theme.place(w.usual, panel, detail - math.floor(detail / 2), 98)
-  w.barWidth = detail - 90 - 150
+  Theme.place(panel, page, x, 0)
+  w.detail, w.flow = panel, Theme.flow(panel, 0)
+  w.icon = Theme.icon(panel, 60)
+  Theme.place(w.icon, panel, 0, 0)
+  w.name = Theme.text(panel, 21, "text", detail - 74, true)
+  w.name:SetMaxLines(2)
+  w.deal = Theme.text(panel, 16, "profit", detail - 74)
+  w.why = Theme.text(panel, 16, "text", detail, true)
+  w.why:SetMaxLines(5)
+
+  w.listed = Theme.card(panel, detail, 100)
+  w.listed.title = Theme.text(w.listed, 16, "text", 100)
+  w.listed.title:SetText("Listed now")
+  Theme.place(w.listed.title, w.listed, 12, 8)
+  w.usual = Theme.text(w.listed, 15, "secondary", detail - 124, false, "RIGHT")
+  Theme.place(w.usual, w.listed, 112, 9)
+  w.barWidth = detail - 98 - 126
   for i = 1, TIERS do
-    local tier = CreateFrame("Frame", nil, panel)
-    tier:SetSize(detail, 20)
-    Theme.place(tier, panel, 0, 98 + i * 22)
-    tier.price = Theme.text(tier, 14, "text", 80, false, "RIGHT")
-    Theme.place(tier.price, tier, 0, 2)
+    local tier = CreateFrame("Frame", nil, w.listed)
+    tier:SetSize(detail, TIER_HEIGHT)
+    Theme.place(tier, w.listed, 0, 30 + (i - 1) * TIER_HEIGHT)
+    tier.price = Theme.text(tier, 15, "text", 86, false, "RIGHT")
+    Theme.place(tier.price, tier, 4, 2)
     tier.take = tier:CreateTexture(nil, "ARTWORK")
-    tier.take:SetColorTexture(Theme.rgb("accent"))
-    tier.take:SetPoint("TOPLEFT", tier, "TOPLEFT", 90, 0)
+    tier.take:SetColorTexture(Theme.rgb("profit"))
+    tier.take:SetPoint("TOPLEFT", tier, "TOPLEFT", 98, -3)
     tier.rest = tier:CreateTexture(nil, "ARTWORK")
-    tier.rest:SetColorTexture(Theme.rgb("rest"))
-    tier.note = Theme.text(tier, 14, "secondary", 140)
-    Theme.place(tier.note, tier, detail - 140, 2)
+    tier.rest:SetColorTexture(Theme.rgb("line"))
+    tier.note = Theme.text(tier, 15, "secondary", 112)
+    Theme.place(tier.note, tier, detail - 120, 2)
     w.tiers[i] = tier
   end
-  w.limit = Theme.text(panel, 15, "text", detail, true)
-  Theme.place(w.limit, panel, 0, 256)
-  for i = 1, SUMS do
-    local line = { label = Theme.text(panel, 14, "secondary", detail - 130),
-      value = Theme.text(panel, 14, "text", 120, false, "RIGHT") }
-    Theme.place(line.label, panel, 0, 298 + (i - 1) * 19)
-    Theme.place(line.value, panel, detail - 120, 298 + (i - 1) * 19)
-    w.sums[i] = line
-  end
-  w.makeLabel = Theme.text(panel, 18, "text", detail - 170)
-  Theme.place(w.makeLabel, panel, 0, 416)
-  w.make = Theme.text(panel, 20, "accent", 160, false, "RIGHT")
-  Theme.place(w.make, panel, detail - 160, 416)
-  w.sure = Theme.text(panel, 14, "secondary", detail, true)
-  w.sure:SetMaxLines(2)
-  Theme.place(w.sure, panel, 0, 444)
-  w.status = Theme.text(panel, 15, "accent", detail, true)
-  w.status:SetMaxLines(2)
-  Theme.place(w.status, panel, 0, height - 98)
+  w.limit = Theme.text(panel, 15, "secondary", detail, true)
+  w.planTitle = Theme.text(panel, 16, "text", detail)
+  w.planTitle:SetText("The whole plan")
+  w.figures = Theme.figuresCard(panel, detail)
+  w.note = Theme.text(panel, 15, "secondary", detail, true)
+  w.sure = Theme.text(panel, 16, "text", detail, true)
+
+  w.status = Theme.text(panel, 15, "secondary", detail, true)
+  w.status:SetMaxLines(3)
   w.statusWidth = detail
   w.dismiss = Theme.button(page, 90, 34, "control", "Dismiss", function()
     unknown = nil
     request()
   end)
-  Theme.place(w.dismiss, page, left + PAD + detail - 90, height - 100)
-  w.main = Theme.button(panel, detail - 140, 46, "accent", "", clickMain)
-  Theme.place(w.main, panel, 0, height - 58)
-  w.second = Theme.button(panel, 130, 46, "control", "Next item", clickSecond)
-  Theme.place(w.second, panel, detail - 130, height - 58)
+  Theme.place(w.dismiss, page, x + detail - 90, height - 108)
+  w.main = Theme.button(panel, detail - 118, 48, "accent", "", clickMain)
+  Theme.place(w.main, panel, 0, height - 66)
+  w.second = Theme.button(panel, 110, 48, "control", "Next item", clickSecond)
+  Theme.place(w.second, panel, detail - 110, height - 66)
   w.none = Theme.text(page, 17, "secondary", detail, true)
-  Theme.place(w.none, page, left + PAD, 40)
+  Theme.place(w.none, page, x, 6)
 end
 
 local function buyItems(P, result)
-  local items, seen, counted, summed = {}, {}, {}, {}
+  local items, counted, summed, used = {}, {}, {}, {}
   local spend, make = 0, 0
   for _, buy in ipairs(ns.Ranker.buys(result)) do
     local play = buy.play
-    items[#items + 1] = { key = play.id .. ":" .. buy.itemID, buy = buy, play = play, repeated = seen[play.id],
-      label = Theme.name(P, buy.itemID) .. " x " .. buy.qty,
-      deal = percentBelow(P, buy.itemID) or ("about " .. ns.Format.money(buy.cost)) }
-    seen[play.id] = true
+    items[#items + 1] = { key = play.id .. ":" .. buy.itemID, buy = buy, play = play,
+      name = Theme.name(P, buy.itemID), purpose = purpose(P, play) }
     counted[buy.itemID] = true
   end
-  -- Totals skip a play that wants listings already counted, or gold the plays above it spend.
+  -- Totals skip a play that wants listings or own materials already counted, or gold the plays above it spend.
   for _, plays in ipairs({ result.first, result.ranked }) do
     for _, play in ipairs(plays) do
       local free = play.buys[1] ~= nil
       for _, buy in ipairs(play.buys) do
         if summed[buy.itemID] then free = false end
       end
+      for _, held in ipairs(play.owned or {}) do
+        if used[held.itemID] then free = false end
+      end
       if free and spend + play.cash <= P:cash() then
         for _, buy in ipairs(play.buys) do summed[buy.itemID] = true end
+        for _, held in ipairs(play.owned or {}) do used[held.itemID] = true end
         spend, make = spend + play.cash, make + play.gain
       end
     end
   end
   return items, spend, make, counted
+end
+
+local function find(items, key, qty)
+  for i, item in ipairs(items) do
+    if item.key == key and (not qty or item.buy.qty == qty) then return i end
+  end
+end
+
+-- The planned quantity follows the gold carried, so a waiting purchase is judged by the gold it was started with.
+local function stillPlanned(P, items)
+  if P:cash() == buying.money then return find(items, buying.key, buying.qty) ~= nil end
+  local before = ns.App.pricing()
+  before.money = buying.money
+  local result = ns.Ranker.plays({ P = before, char = ns.App.char(), mode = "town",
+    minutes = ns.App.db.settings.minutes, now = time() })
+  return find((buyItems(before, result)), buying.key, buying.qty) ~= nil
+end
+
+-- Keeps the purchase in progress on screen as it was started, or cancels it when it no longer holds.
+local function keepPurchase(P, items)
+  if buying.stage ~= "waiting" and buying.stage ~= "quoted" then return end
+  local short = buying.stage == "quoted" and buying.total > P:cash()
+  if short or not stillPlanned(P, items) then
+    reset()
+    w.message = short and "Your gold no longer covers the total, so the purchase was cancelled."
+      or "Prices changed, so the purchase was cancelled."
+    return
+  end
+  items[find(items, buying.key) or #items + 1] = buying.item
 end
 
 local function skipIDs(counted)
@@ -218,28 +260,32 @@ local function skipIDs(counted)
   return ids
 end
 
-local function drawTiers(P, buy)
+local function drawTiers(P, buy, room)
   local latest = P.market.latest[buy.itemID]
   local tiers = latest and latest.tiers or {}
-  local top, left = 1, buy.qty
-  for _, tier in ipairs(tiers) do top = math.max(top, tier[2]) end
+  local top, left, shown = 1, buy.qty, 0
+  for i = 1, math.min(room, #tiers) do top = math.max(top, tiers[i][2]) end
   for i, frame in ipairs(w.tiers) do
-    local tier = tiers[i]
+    local tier = i <= room and tiers[i] or nil
     frame:SetShown(tier ~= nil)
     if tier then
+      shown = i
       local take = tier[1] <= buy.maxUnit and math.min(tier[2], left) or 0
       left = left - take
       local taken, rest = w.barWidth * take / top, w.barWidth * (tier[2] - take) / top
-      frame.price:SetText(ns.Format.money(tier[1]))
+      frame.price:SetText(Theme.shortMoney(tier[1]))
       frame.take:SetShown(take > 0)
-      frame.take:SetSize(math.max(1, taken), 18)
+      frame.take:SetSize(math.max(1, taken), 16)
       frame.rest:SetShown(rest > 0)
-      frame.rest:SetSize(math.max(1, rest), 18)
+      frame.rest:SetSize(math.max(1, rest), 16)
       frame.rest:ClearAllPoints()
-      frame.rest:SetPoint("TOPLEFT", frame, "TOPLEFT", 90 + taken, 0)
-      frame.note:SetText(take > 0 and ("buy " .. take .. " of " .. tier[2]) or (tier[2] .. " listed, skip"))
+      frame.rest:SetPoint("TOPLEFT", frame, "TOPLEFT", 98 + taken, -3)
+      frame.note:SetText(take == 0 and (tier[2] .. ", skip") or
+        ("buy " .. take .. (take < tier[2] and " of " .. tier[2] or "")))
+      Theme.color(frame.note, take > 0 and "text" or "secondary")
     end
   end
+  w.listed:SetHeight(36 + shown * TIER_HEIGHT)
 end
 
 local function drawButtons(item)
@@ -247,14 +293,14 @@ local function drawButtons(item)
   local info = ns.Items.get(itemID)
   local open, stage = ns.Scanner.isOpen(), buying.stage
   w.native = info ~= nil and not info.commodity
-  local label, active = "Buy " .. item.buy.qty .. " for about " .. ns.Format.money(item.buy.cost), true
+  local label, active = "Buy " .. item.buy.qty .. " for about " .. Theme.money(item.buy.cost), true
   if w.native then
     label = "Show in auction house"
   elseif stage == "waiting" then
     label, active = "Asking for a price...", false
   elseif stage == "quoted" then
     w.quoted = buying.total
-    label = "Confirm " .. ns.Format.money(buying.total)
+    label = "Confirm " .. Theme.money(buying.total)
   elseif stage == "confirming" then
     label, active = "Buying...", false
   elseif stage == "done" then
@@ -270,33 +316,57 @@ local function drawButtons(item)
 end
 
 local function drawDetail(P, item)
-  local buy, play = item.buy, item.play
-  w.name:SetText(item.label)
-  w.why:SetText(play.reason)
-  local usual = P:usual(buy.itemID)
-  local text = usual and ("Usually " .. ns.Format.money(usual.mid) .. ", " .. usual.n .. " days")
-  w.usual:SetText(text or "No history yet")
-  drawTiers(P, buy)
-  w.limit:SetText("Pay up to " .. ns.Format.money(buy.maxUnit) ..
-    " each, on average. That is the dearest price in this plan; a higher quote is refused.")
-  for i, line in ipairs(w.sums) do
-    local entry = play.sum[i]
-    line.label:SetText(entry and entry.label or "")
-    line.value:SetText(entry and ns.Format.money(entry.copper) or "")
+  local buy, play, flow = item.buy, item.play, w.flow
+  w.icon:SetItem(buy.itemID, buy.qty)
+  w.name:SetText(item.name)
+  Theme.nameColor(w.name, buy.itemID)
+  local deal = percentBelow(P, buy.itemID)
+  w.deal:SetText(deal or "")
+  local name = w.name:GetStringHeight()
+  local top = deal and math.max(0, math.floor((40 - name) / 2)) or math.floor((60 - name) / 2)
+  Theme.place(w.name, w.detail, 74, top)
+  Theme.place(w.deal, w.detail, 74, top + name + 2)
+  flow.y = math.max(60, top + name + (deal and 21 or 0)) + 12
+  local aim = "Buy " .. buy.qty .. " to resell. "
+  if play.kind == "vendorflip" then
+    aim = "Buy " .. buy.qty .. " to sell to a vendor. "
+  elseif play.recipeID then
+    aim = "Buy " .. buy.qty .. " to craft " .. play.qty .. " " .. Theme.name(P, play.itemID) .. ". "
   end
-  w.makeLabel:SetText("You make, for the whole play")
-  w.make:SetText(Theme.gain(play.gain))
-  w.sure:SetText("How sure is this? " .. play.sure)
+  flow.say(w.why, Theme.coins(aim .. play.reason), 10)
+
+  -- Everything below the price list is measured first; the list gets the rows that still fit.
+  w.limit:SetText("Pays at most " .. Theme.money(buy.maxUnit) .. " each on average. A higher quote is refused.")
+  w.figures:SetPlay(play)
+  local note = Theme.figuresNote(play)
+  if play.limitWhy == ns.Deals.NO_GOLD then note = (note == "" and "" or note .. " ") .. play.limitWhy end
+  w.note:SetText(note)
+  w.sure:SetText(Theme.coins(play.sure))
+  local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +
+    (note == "" and 0 or w.note:GetStringHeight() + 6) + w.sure:GetStringHeight()
+  local statusTop = w.detail:GetHeight() - 74 - math.max(18, w.status:GetStringHeight())
+  local room = math.floor((statusTop - 8 - below - flow.y - 36 - 8) / TIER_HEIGHT)
+  drawTiers(P, buy, math.max(LEAST_TIERS, room))
+  local usual = P:usual(buy.itemID)
+  w.usual:SetText(usual and ("Usually " .. Theme.shortMoney(usual.mid) .. ", " .. usual.n .. " days") or
+    "No history yet")
+  flow.put(w.listed, w.listed:GetHeight(), 8)
+  flow.put(w.limit, w.limit:GetStringHeight(), 10)
+  flow.put(w.planTitle, 18, 6)
+  flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
+  flow.say(w.note, note)
+  flow.put(w.sure, w.sure:GetStringHeight())
+  Theme.place(w.status, w.detail, 0, statusTop)
   drawButtons(item)
 end
 
 -- Stacked under the list; one that does not fit whole is left out.
 local function drawSkips(P, skips)
-  local y = w.skipTop + 22
+  local y = w.skipTop + 26
   w.skipTitle:SetShown(skips[1] ~= nil)
   for i, line in ipairs(w.skips) do
     local skip = skips[i]
-    line:SetText(skip and (Theme.name(P, skip.itemID) .. ". " .. skip.reason) or "")
+    line:SetText(skip and (Theme.name(P, skip.itemID) .. ": " .. Theme.coins(skip.reason)) or "")
     local bottom = skip and y + line:GetStringHeight()
     line:SetShown(bottom ~= nil and bottom <= w.height)
     if bottom then
@@ -311,17 +381,7 @@ local function drawBuy()
   -- Farms buy nothing, so either mode gives the same list, and the panel's result is reused.
   local result = ns.App.plays()
   local items, spend, make, counted = buyItems(P, result)
-  -- A purchase in progress stays on screen even when new prices drop it from the list.
-  if buying.stage and buying.stage ~= "done" then
-    local still = false
-    for _, item in ipairs(items) do
-      if item.key == buying.key and item.buy.qty == buying.qty then still = true end
-    end
-    if not still and buying.stage ~= "confirming" then
-      reset()
-      w.message = "Prices changed, so the purchase was cancelled."
-    end
-  end
+  keepPurchase(P, items)
   if wanted then
     for i, item in ipairs(items) do
       if item.key == wanted then list.selected, list.offset = wanted, i - 1 end
@@ -331,8 +391,9 @@ local function drawBuy()
   local current = list.set(items)
   if current and buying.stage and buying.key ~= current.key then reset() end
   w.current = current
-  w.spend:SetText(current and ("Spend about " .. ns.Format.money(spend) .. " to make about " ..
-    ns.Format.money(make) .. ", if it sells as estimated.") or "")
+  w.have:SetText("You have " .. Theme.shortMoney(GetMoney()))
+  w.spend:SetText(current and ("Spend about " .. Theme.money(spend) .. " to make about " .. Theme.money(make) ..
+    ", if it all sells.") or "")
 
   local skips = ns.Ranker.skips(P, skipIDs(counted))
   drawSkips(P, skips)
@@ -342,12 +403,12 @@ local function drawBuy()
   w.dismiss:SetShown(unknown ~= nil)
   w.status:SetWidth(unknown and w.statusWidth - 100 or w.statusWidth)
   if current then
-    drawDetail(P, current)
     local note = w.message or unknown and unknown.text
     local _, color = Theme.age()
-    if not note and color == "above" then note = "These prices are old. Scan again before you buy." end
-    w.status:SetText(note or "")
-    return
+    if not note and color == "warn" then note = "These prices are old. Scan again before you buy." end
+    w.status:SetText(note or "You confirm the total before paying.")
+    Theme.color(w.status, not note and "secondary" or buying.stage == "done" and "text" or "warn")
+    return drawDetail(P, current)
   end
   if not P.market.lastScan then return w.none:SetText("Scan at the auction house first.") end
   local text = "Nothing is worth buying at these prices."
@@ -368,8 +429,8 @@ ns.Events.listen("BUY_QUOTE", function(itemID, total, ok)
   if ok then
     buying.stage, buying.total = "quoted", total
   else
-    w.message = "Refused. The price is now " .. ns.Format.money(total) .. " for " .. buying.qty ..
-      ", above the limit of " .. ns.Format.money(buying.maxUnit) .. " each. Nothing was bought."
+    w.message = "Refused. The price is now " .. Theme.money(total) .. " for " .. buying.qty ..
+      ", above the limit of " .. Theme.money(buying.maxUnit) .. " each. Nothing was bought."
     buying = {}
   end
   request()
@@ -377,7 +438,7 @@ end)
 
 ns.Events.listen("BUY_DONE", function(itemID, qty, total)
   if buying.itemID ~= itemID then return end
-  w.message = "Bought " .. qty .. " for " .. ns.Format.money(total) .. ". It arrives by mail."
+  w.message = "Bought " .. qty .. " for " .. Theme.money(total) .. ". It arrives by mail."
   buying.stage = "done"
   if request then request() end
 end)

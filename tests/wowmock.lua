@@ -102,6 +102,12 @@ local function install(m)
       if not item then return nil end
       return item.name, nil, 1, 1, 1, "", "", item.stack or 20, "", 0, item.vendor or 1, 7, 0, item.bind or 0
     end,
+    GetItemIconByID = function(id) return m.icons[id] end,
+    GetItemQualityByID = function(id) return m.quality[id] end,
+    GetItemQualityColor = function(quality)
+      local rgb = ({ [0] = { 0.62, 0.62, 0.62 }, { 1, 1, 1 }, { 0.12, 1, 0 }, { 0, 0.44, 0.87 } })[quality]
+      return rgb[1], rgb[2], rgb[3], "ffffffff"
+    end,
     RequestLoadItemDataByID = function(id) call("RequestLoadItemDataByID", id) end,
   }
 
@@ -135,6 +141,19 @@ local function install(m)
   _G.UnitGUID = function(unit) return m.unitGUID[unit] end
   _G.UnitLevel = function() return m.level end
   _G.GetMoney = function() return m.money end
+  -- As in the client's FormattingUtil.lua: a coin picture after each part that is not zero.
+  _G.GetMoneyString = function(copper, separateThousands)
+    local parts = {}
+    local function part(n, letter, coin)
+      if separateThousands then n = tostring(n):reverse():gsub("(%d%d%d)(%d)", "%1,%2"):reverse() end
+      parts[#parts + 1] = n .. (m.colorblind and letter or "|TInterface\\MoneyFrame\\UI-" .. coin .. "Icon:0:0:2:0|t")
+    end
+    local gold, silver = math.floor(copper / 10000), math.floor(copper / 100) % 100
+    if gold > 0 then part(gold, "g", "Gold") end
+    if silver > 0 then part(silver, "s", "Silver") end
+    if copper % 100 > 0 or #parts == 0 then part(copper % 100, "c", "Copper") end
+    return table.concat(parts, " ")
+  end
   m.timers = {}
   _G.C_Timer = { After = function(seconds, fn) m.timers[#m.timers + 1] = { seconds, fn } end }
   _G.IsInInstance = function() return m.instance end
@@ -189,7 +208,7 @@ function Mock.boot(opts)
     skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
-    guildWindow = false, bags = {}, spells = {} }
+    guildWindow = false, bags = {}, spells = {}, icons = {}, quality = {}, colorblind = false }
   install(m)
   _G.CoinwiseDB = opts.saved
   _G.AuctionHouseFrame = nil

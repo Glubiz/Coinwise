@@ -134,3 +134,19 @@ test("only a purchase replaced or cut off while confirming has an unknown outcom
     { true, true, false, false })
   eq(failed(true, function(_, m) m.fire("COMMODITY_PURCHASE_FAILED") end), false)
 end)
+
+test("a quote the carried gold does not cover is refused, also at the confirm click", function()
+  local ns, m = ready()
+  m.money = 469
+  ns.Buyer.start(10, 5, 100)
+  m.fire("COMMODITY_PRICE_UPDATED", 94, 470)
+  eq(m.messages.BUY_QUOTE, {})
+  eq(m.messages.BUY_FAILED[1][2], "Your gold does not cover the total. Nothing was bought.")
+  eq(m.count("CancelCommoditiesPurchase"), 1)
+  m.money = 470
+  ns.Buyer.start(10, 5, 100)
+  m.fire("COMMODITY_PRICE_UPDATED", 94, 470)
+  m.money = 469
+  eq(ns.Buyer.confirm(470), false)
+  eq(m.count("ConfirmCommoditiesPurchase"), 0)
+end)

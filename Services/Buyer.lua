@@ -4,6 +4,7 @@ local Buyer = {}
 ns.Buyer = Buyer
 
 local EXPIRE_SECONDS = 30
+local NO_GOLD = "Your gold does not cover the total. Nothing was bought."
 local pending, calling = nil, false
 
 local function call(name, ...)
@@ -42,6 +43,11 @@ end
 function Buyer.confirm(total)
   if not pending or not pending.total or pending.confirming then return false end
   if total ~= pending.total then return false, "The price changed. Check the new total, then confirm again." end
+  if total > GetMoney() then
+    call("CancelCommoditiesPurchase")
+    fail(NO_GOLD)
+    return false
+  end
   if C_AuctionHouse.GetQuoteDurationRemaining() <= 0 then
     call("CancelCommoditiesPurchase")
     fail("The price quote ran out. Try again.")
@@ -91,6 +97,10 @@ ns.Events.on("COMMODITY_PRICE_UPDATED", function(unit, total)
     call("CancelCommoditiesPurchase")
     ns.Events.fire("BUY_QUOTE", itemID, total, false)
     return
+  end
+  if total > GetMoney() then
+    call("CancelCommoditiesPurchase")
+    return fail(NO_GOLD)
   end
   pending.total = total
   ns.Events.fire("BUY_QUOTE", itemID, total, true)

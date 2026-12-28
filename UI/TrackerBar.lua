@@ -9,18 +9,19 @@ local window
 local w = {}
 
 local function build()
-  window = Theme.window("CoinwiseTracker", 440, 72, "tracker", { "TOP", 0, -120 })
-  w.gph = Theme.text(window, 22, "accent", 134)
-  w.early = Theme.text(window, 13, "secondary", 134)
-  Theme.place(w.early, window, 14, 48)
-  w.name = Theme.text(window, 16, "text", 156)
-  Theme.place(w.name, window, 154, 17)
-  w.looted = Theme.text(window, 14, "secondary", 156)
-  Theme.place(w.looted, window, 154, 40)
-  w.pause = Theme.button(window, 58, 44, "control", "Pause", ns.LootTracker.pause)
-  Theme.place(w.pause, window, 316, 14)
+  window = Theme.window("CoinwiseTracker", 552, 80, "tracker", { "TOP", 0, -120 })
+  w.icon = Theme.icon(window, 44)
+  Theme.place(w.icon, window, 14, 18)
+  w.gph = Theme.text(window, 20, "profit", 142)
+  w.early = Theme.text(window, 14, "secondary", 142)
+  Theme.place(w.early, window, 68, 47)
+  w.name = Theme.text(window, 16, "text", 196, true)
+  w.name:SetMaxLines(2)
+  w.looted = Theme.text(window, 14, "secondary", 196)
+  w.pause = Theme.button(window, 70, 44, "control", "Pause", ns.LootTracker.pause)
+  Theme.place(w.pause, window, 414, 18)
   w.stop = Theme.button(window, 52, 44, "control", "Stop", ns.LootTracker.stop)
-  Theme.place(w.stop, window, 378, 14)
+  Theme.place(w.stop, window, 488, 18)
   Theme.watch(window, Bar.draw, 1)
 end
 
@@ -29,13 +30,19 @@ function Bar.draw()
   if not session then return end
   local stats = session:stats(ns.App.pricing(), time())
   local early = stats.seconds < EARLY_SECONDS
-  w.gph:SetText(ns.Format.money(stats.gph) .. "/h")
-  Theme.color(w.gph, early and "secondary" or "accent")
-  Theme.place(w.gph, window, 14, early and 16 or 24)
+  local drop = farm.drops[1]
+  if drop then w.icon:SetItem(drop) else w.icon:SetCoin() end
+  w.gph:SetText(Theme.shortMoney(stats.gph) .. "/h")
+  Theme.color(w.gph, early and "secondary" or "profit")
+  Theme.place(w.gph, window, 68, early and 20 or 29)
   w.early:SetText(early and "Early figure" or "")
   w.name:SetText(farm.name)
   local state = session.pausedAt and "Paused" or ns.Format.duration(stats.seconds)
-  w.looted:SetText(state .. ", " .. ns.Format.money(stats.value) .. " looted")
+  w.looted:SetText(state .. ". Looted " .. Theme.shortMoney(stats.value))
+  local tall = w.name:GetStringHeight()
+  local top = math.floor((80 - tall - 19) / 2)
+  Theme.place(w.name, window, 212, top)
+  Theme.place(w.looted, window, 212, top + tall + 3)
   w.pause:SetLabel(session.pausedAt and "Resume" or "Pause")
 end
 
