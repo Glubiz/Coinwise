@@ -7,6 +7,8 @@ ns.DungeonRuns = Tracker
 local Runs = ns.Runs
 -- How long after a quest or a craft new goods in the bags are not taken for loot, and a repair is looked for.
 local SOON = 2
+-- How long the goods of a loot window can arrive after it closed.
+local LATE = 0.5
 -- The bags fill in only a moment after a login or reload.
 local LOADING_SECONDS = 5
 local EQUIPPED = 19
@@ -22,7 +24,7 @@ local inside, money = false, nil
 local held, recent, heard = nil, nil, {}
 local ignoreUntil = 0
 -- Until when materials come from the player's own disenchanting; its loot window can stay open for long.
-local dustUntil = 0
+local dustUntil, disenchanted = 0, false
 local repairCost, fellAt, spent, spentAt = nil, nil, 0, 0
 local removed, freezeAll
 
@@ -56,9 +58,10 @@ function Tracker.current()
   local run = all.runs[#all.runs]
   if not run or not run.open then return nil end
   Runs.sync(run, time())
-  -- One completed by a learned boss goes on until the player leaves, as that boss may turn out not to be the last.
-  local over = run.state and run.how ~= "boss" and not run.leftAt
-    and time() - (run.backAt or run.doneAt) >= ns.Dungeon.GRACE
+  -- One completed by a learned boss, or that a ghost came back to, goes on until the player leaves: that boss may
+  -- not be the last, and this may be a new instance.
+  local over = run.state and run.how ~= "boss" and not run.backAt and not run.leftAt
+    and time() - run.doneAt >= ns.Dungeon.GRACE
   if not over and not ns.Dungeon.expired(run) then return run end
   if over then all.stay = run.id or true end
   finish(run)
@@ -103,10 +106,10 @@ local function readMoney()
   return not secret(now) and now or nil
 end
 
-local function begin(mapID, name)
+local function begin(run)
   local all = store()
   all.stay = nil
-  all.runs[#all.runs + 1] = Runs.new(mapID, name, groupSize(), time())
+  all.runs[#all.runs + 1] = run
   while #all.runs > Runs.LIMIT do table.remove(all.runs, 1) end
 end
 
@@ -130,14 +133,11 @@ local function follow()
     run = nil
   end
   if run then
-    if run.ghost and run.state then
-      run.backAt = time()
-      C_Timer.After(ns.Dungeon.GRACE, check)
-    end
+    if run.ghost and run.state then Runs.back(run, time()) end
     run.ghost = nil
     run.leftAt, run.reset, run.id, run.name = nil, nil, run.id or mapID, run.name or name
   elseif not all.stay or (mapID and all.stay ~= mapID) then
-    begin(mapID, name)
+    begin(Runs.new(mapID, name, groupSize(), time()))
   end
   if not inside then money, held, recent, heard = readMoney(), holding(), nil, {} end
   inside = true
@@ -147,7 +147,7 @@ end
 function Tracker.start()
   local here, mapID, _, name = ns.Dungeon.place()
   if not here or Tracker.current() then return end
-  begin(mapID, name)
+  begin(Runs.new(mapID, name, groupSize(), time()))
   inside, money, held, recent, heard = true, readMoney(), holding(), nil, {}
   changed()
 end
@@ -295,7 +295,7 @@ end
 -- link and name are what the chat line says of this very item.
 local function received(run, itemID, qty, link, name)
   local item = ns.Items.get(itemID)
-  Runs.loot(run, itemID, qty, C_Item.GetItemQualityByID(link or itemID))
+  Runs.loot(run, itemID, qty, C_Item.GetItemQualityByID(link or itemID), time())
   Runs.freeze(ns.App.pricing(), run, itemID)
   if name and not (item and (item.name == name or item.stack ~= 1)) then
     run.names = run.names or {}
@@ -368,19 +368,21 @@ ns.Events.on("QUEST_TURNED_IN", function(_, _, reward)
   ignoreGoods()
   local run = Tracker.counting()
   if not run or secret(reward) or not reward or ns.LootTracker.atCounter() then return end
-  run.coin = run.coin - reward
+  Runs.money(run, -reward, time())
   changed()
 end)
 ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
   if not inside or secret(unit) or unit ~= "player" or secret(spellID) then return end
   if ns.App.char().recipes[spellID] then ignoreGoods() end
-  if spellID == DISENCHANT then dustUntil = GetTime() + SOON end
+  if spellID == DISENCHANT then dustUntil, disenchanted = GetTime() + SOON, true end
 end)
 ns.Events.on("LOOT_READY", function()
-  if GetTime() <= dustUntil then dustUntil = math.huge end
+  -- The first window after the cast is its own; the client can announce an open one again.
+  if dustUntil ~= math.huge then dustUntil = disenchanted and GetTime() <= dustUntil and math.huge or 0 end
+  disenchanted = false
 end)
 ns.Events.on("LOOT_CLOSED", function()
-  if dustUntil == math.huge then dustUntil = GetTime() + SOON end
+  if dustUntil == math.huge then dustUntil = GetTime() + LATE end
 end)
 
 -- A repair lowers the price of a full one and costs gold, in either order. A fall without a payment is no repair.
@@ -420,7 +422,7 @@ ns.Events.on("PLAYER_MONEY", function()
   checkRepair()
   local run = Tracker.counting()
   if delta <= 0 or not run or ns.LootTracker.atCounter() then return end
-  run.coin = run.coin + delta
+  Runs.money(run, delta, time())
   changed()
 end)
 
@@ -439,6 +441,13 @@ end)
 pcall(ns.Events.on, "ENCOUNTER_END", function(encounterID, name, _, _, success)
   local run = Tracker.counting()
   if not run or secret(success) or secret(encounterID) or success ~= 1 then return end
+  -- No boss is left in a finished instance, so the ghost came back to a new one.
+  if run.backAt then
+    local new = Runs.split(run)
+    finish(run)
+    begin(new)
+    run = new
+  end
   Runs.kill(run, encounterID, not secret(name) and name or nil, ns.App.db.dungeonBosses, time())
   if run.state == "done" then return stopped(run) end
   changed()

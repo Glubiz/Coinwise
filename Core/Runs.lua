@@ -2,7 +2,8 @@ local _, ns = ...
 
 -- Dungeon runs and what they brought. A run is saved as what was looted, so older runs are valued by today's rules.
 -- state is nil while it goes on, then "done", "early" or "unfinished"; leftAt is when the player last left,
--- and backAt when a ghost came back to a finished one.
+-- gotAt when it last brought something, and backAt when a ghost came back to a finished one. since holds what came in
+-- after that, and leftAt and gotAt from before, in case the player came back to a new instance.
 local Runs = {}
 ns.Runs = Runs
 
@@ -22,14 +23,54 @@ function Runs.sync(run, now)
   local back = run.last - now
   run.last = now
   if back <= 0 then return end
-  for _, field in ipairs({ "start", "leftAt", "doneAt", "backAt" }) do run[field] = run[field] and run[field] - back end
+  for _, times in ipairs({ run, run.since }) do
+    for _, field in ipairs({ "start", "leftAt", "doneAt", "backAt", "gotAt" }) do
+      times[field] = times[field] and times[field] - back
+    end
+  end
   if run.kill then run.kill.t = run.kill.t - back end
 end
 
-function Runs.loot(run, itemID, qty, quality)
-  local entry = run.items[itemID] or { n = 0 }
-  run.items[itemID] = entry
+local function put(items, itemID, qty, quality)
+  local entry = items[itemID] or { n = 0 }
+  items[itemID] = entry
   entry.n, entry.q = entry.n + qty, quality or entry.q
+end
+
+function Runs.loot(run, itemID, qty, quality, now)
+  put(run.items, itemID, qty, quality)
+  if run.since then put(run.since.items, itemID, qty, quality) end
+  run.gotAt = now
+end
+
+-- Coins looted, or taken off again when they turn out to be something else.
+function Runs.money(run, delta, now)
+  run.coin = run.coin + delta
+  if run.since then run.since.coin = run.since.coin + delta end
+  if delta > 0 then run.gotAt = now end
+end
+
+-- A ghost is back in a finished run.
+function Runs.back(run, now)
+  if run.backAt then return end
+  run.backAt, run.since = now, { leftAt = run.leftAt, gotAt = run.gotAt, coin = 0, items = {} }
+end
+
+-- The run was over after all: what came in since the ghost was back is moved to a new one, which is the answer.
+function Runs.split(run)
+  local since = run.since
+  local new = Runs.new(run.id, run.name, run.size, run.backAt)
+  new.last, new.gotAt, new.bags, new.names = run.last, run.gotAt, run.bags, run.names
+  new.coin, run.coin = since.coin, run.coin - since.coin
+  for itemID, got in pairs(since.items) do
+    local entry = run.items[itemID]
+    local n = math.min(got.n, entry.n - (entry.sold or 0))
+    if n > 0 then new.items[itemID] = { n = n, q = got.q, vendor = entry.vendor } end
+    entry.n = entry.n - n
+    if entry.n == 0 then run.items[itemID] = nil end
+  end
+  run.leftAt, run.gotAt, run.backAt, run.since = since.leftAt, since.gotAt, nil, nil
+  return new
 end
 
 -- bosses[instanceID][encounterID] is the last boss of a dungeon or wing, learned from the player's own Complete.
@@ -77,7 +118,7 @@ function Runs.change(run, bosses)
     run.forgot = true
   end
   if run.open then
-    for _, field in ipairs({ "state", "doneAt", "backAt", "how", "boss", "forgot", "taught" }) do run[field] = nil end
+    for _, field in ipairs({ "state", "doneAt", "backAt", "since", "how", "boss", "forgot", "taught" }) do run[field] = nil end
   else
     run.state = "unfinished"
   end
@@ -89,8 +130,9 @@ function Runs.close(run, now)
   run.leftAt = run.leftAt or now
   if run.state then
     -- Time spent idle in a finished dungeon is not part of its run.
-    local since = run.backAt or run.doneAt
+    local since = math.max(run.doneAt, run.backAt or 0, run.gotAt or 0)
     if run.leftAt - since >= GAP_SECONDS then run.leftAt = since end
+    run.since = nil
     return true
   end
   run.state = "unfinished"

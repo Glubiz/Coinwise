@@ -925,3 +925,91 @@ test("a sale or buyback while a run is removed counts after Undo", function()
   ns.DungeonRuns.undo()
   eq({ run.items[30].sold, run.items[30].got }, { 0, 0 })
 end)
+
+test("loot after an automatic completion brings its time along", function()
+  local ns, m = mock.boot()
+  ns.App.db.dungeonBosses[36] = { [BOSS] = "Boss" }
+  for _ = 1, 3 do
+    mines(m)
+    m.advance(1200)
+    kill(m)
+    m.advance(1800)
+    money(m, 30000)
+    m.advance(900)
+    world(m)
+    m.advance(1000)
+  end
+  eq({ dungeon(ns).done, dungeon(ns).gph }, { 1200, 36000 })
+end)
+
+test("a boss after coming back as a ghost is a new instance, by hand or by a learned boss", function()
+  for _, learned in ipairs({ true, false }) do
+    local ns, m = mock.boot()
+    item(m, 10)
+    item(m, 11)
+    if learned then ns.App.db.dungeonBosses[36] = { [BOSS] = "Boss" } end
+    mines(m)
+    get(m, 10, 2)
+    money(m, 100)
+    m.advance(1200)
+    kill(m)
+    if not learned then ns.DungeonRuns.complete() end
+    m.advance(60)
+    m.dead = true
+    world(m)
+    m.advance(300)
+    m.dead = false
+    mines(m)
+    local back = m.now
+    get(m, 10)
+    get(m, 11)
+    money(m, 40)
+    m.advance(900)
+    m.fire("PLAYER_LOGOUT")
+    local saved = ns.App.db
+    local ns2, m2 = mock.boot({ saved = saved })
+    m2.now, m2.place, m2.instance, m2.itemInfo = m.now, m.place, true, m.itemInfo
+    m2.fire("PLAYER_ENTERING_WORLD", false, true)
+    kill(m2, OTHER)
+    local old, new = runs(ns2)[1], runs(ns2)[2]
+    eq({ old.state, old.open, old.leftAt - old.start, old.coin, old.items[10].n, old.items[11] },
+      { "done", nil, 1260, 100, 2 })
+    eq({ new.state, new.start, new.coin, new.items[10].n, new.items[11].n, #runs(ns2) }, { nil, back, 40, 1, 1, 2 })
+    eq(ns2.App.db.dungeonBosses[36][BOSS] ~= nil, true)
+    m2.advance(60)
+    kill(m2)
+    eq({ new.state, ns2.Runs.seconds(new, 0) }, { "done", 960 })
+  end
+end)
+
+test("loot right after disenchanting counts", function()
+  local ns, m = inside()
+  item(m, 10940)
+  m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 13262)
+  m.fire("LOOT_READY", true)
+  get(m, 10940)
+  m.fire("LOOT_CLOSED")
+  get(m, 10940)
+  m.advance(0.3)
+  m.fire("LOOT_READY", true)
+  get(m, 10)
+  m.fire("LOOT_CLOSED")
+  eq(last(ns).items, { [10] = { n = 1, q = 1 } })
+  m.fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 13262)
+  m.fire("LOOT_READY", true)
+  m.fire("LOOT_CLOSED")
+  m.advance(1)
+  get(m, 10)
+  eq(last(ns).items[10].n, 2)
+end)
+
+test("a buyback with hidden gold raises no error", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  vendor(m, 30, 3, 30)
+  -- Comparing a secret value raises, as this table does.
+  m.money = HIDDEN
+  BuybackItem(1)
+  eq(runs(ns)[1].items[30].sold, 0)
+end)
