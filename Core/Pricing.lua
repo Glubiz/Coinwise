@@ -16,7 +16,12 @@ local BOUND = { [1] = true, [4] = true }
 
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
-    stock = context.owned or {}, paid = context.paid or {}, usuals = {} }, Pricing)
+    stock = context.owned or {}, paid = context.paid or {}, money = context.money, usuals = {} }, Pricing)
+end
+
+-- Copper carried; unlimited when the context does not say.
+function Pricing:cash()
+  return self.money or math.huge
 end
 
 function Pricing:usual(id)

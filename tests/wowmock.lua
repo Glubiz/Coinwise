@@ -135,6 +135,8 @@ local function install(m)
   _G.UnitGUID = function(unit) return m.unitGUID[unit] end
   _G.UnitLevel = function() return m.level end
   _G.GetMoney = function() return m.money end
+  m.timers = {}
+  _G.C_Timer = { After = function(seconds, fn) m.timers[#m.timers + 1] = { seconds, fn } end }
   _G.IsInInstance = function() return m.instance end
   _G.GetSubZoneText = function() return m.subzone end
 
@@ -184,7 +186,7 @@ function Mock.boot(opts)
   opts = opts or {}
   local m = { now = 1800000000, clock = 100, ms = 0, rowMs = 0, reads = 0, throttleReady = true, rows = {},
     calls = {}, printed = {}, search = {}, keyInfo = {}, fullSearch = true, quoteSeconds = 30, itemInfo = {}, recipes = {},
-    skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000,
+    skills = { { "Alchemy", 100 }, { "Cooking", 50 } }, unitName = {}, unitGUID = {}, level = 30, money = 1000000000,
     instance = false, subzone = "Camp", mapID = 1411, zones = { [1411] = "Durotar", [1434] = "Stranglethorn Vale" },
     position = { x = 0.5, y = 0.25 }, inbox = {}, loot = {}, goods = {}, openProfession = "Alchemy",
     guildWindow = false, bags = {}, spells = {} }

@@ -177,7 +177,7 @@ local function buildBuy(page, width, height, redraw)
 end
 
 local function buyItems(P, result)
-  local items, seen, counted = {}, {}, {}
+  local items, seen, counted, summed = {}, {}, {}, {}
   local spend, make = 0, 0
   for _, buy in ipairs(ns.Ranker.buys(result)) do
     local play = buy.play
@@ -185,20 +185,18 @@ local function buyItems(P, result)
       label = Theme.name(P, buy.itemID) .. " x " .. buy.qty,
       deal = percentBelow(P, buy.itemID) or ("about " .. ns.Format.money(buy.cost)) }
     seen[play.id] = true
+    counted[buy.itemID] = true
   end
-  -- Plays that buy the same item compete for the same listings, so each item is counted once.
+  -- Totals skip a play that wants listings already counted, or gold the plays above it spend.
   for _, plays in ipairs({ result.first, result.ranked }) do
     for _, play in ipairs(plays) do
       local free = play.buys[1] ~= nil
       for _, buy in ipairs(play.buys) do
-        if counted[buy.itemID] then free = false end
+        if summed[buy.itemID] then free = false end
       end
-      if free then
-        for _, buy in ipairs(play.buys) do
-          counted[buy.itemID] = true
-          spend = spend + buy.cost
-        end
-        make = make + play.gain
+      if free and spend + play.cash <= P:cash() then
+        for _, buy in ipairs(play.buys) do summed[buy.itemID] = true end
+        spend, make = spend + play.cash, make + play.gain
       end
     end
   end

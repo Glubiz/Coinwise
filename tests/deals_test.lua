@@ -221,3 +221,83 @@ test("an absurd listing does not raise what an owned reagent is worth", function
   eq(w.P:sell(1), nil)
   eq(w.P:ownedValue(1, 2), w.P:net(1, 1000, 2))
 end)
+
+local function withMoney(w, money, owned)
+  return w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money, owned = owned })
+end
+
+test("1910g of listings a few copper under the vendor price is no play", function()
+  local w = h.world()
+  w.put(1, { vendor = 3820, tiers = { { 3810, 5000 } } })
+  local P = withMoney(w, 30000000)
+  eq(w.ns.Deals.vendorFlip(P, 1), nil)
+  eq(w.ns.Ranker.plays({ P = P, mode = "town", minutes = 60, now = h.NOW }).ranked, {})
+end)
+
+test("a vendor flip takes only the steps returning at least 10%, and exactly 10% passes", function()
+  local w = h.world()
+  w.put(1, { vendor = 110, tiers = { { 100, 5 }, { 101, 50 } } })
+  local p = w.ns.Deals.vendorFlip(w.P, 1)
+  eq({ p.qty, p.gain, p.buys[1].cost, p.buys[1].maxUnit }, { 5, 50, 500, 100 })
+end)
+
+test("a flip leaves a step whose extra money returns under 10%", function()
+  local w = flipping(6, { { 500, 4 }, { 700, 4 }, { 750, 100 } })
+  w.market.sales[1] = { { t = h.NOW, count = 400, gross = 0 } }
+  w.P.saleChance = function() return 1 end
+  local p = w.ns.Deals.flip(w.P, 1)
+  eq({ p.qty, p.gain, p.buys[1].cost, p.buys[1].maxUnit }, { 4, 660, 2000, 500 })
+end)
+
+local function vendorCraft(price)
+  local w = h.world()
+  w.put(100, { vendor = price })
+  w.put(200, { tiers = { { 900, 3 }, { 1000, 2 }, { 1001, 50 } } })
+  return w, recipe(1, 100, { { 200, 1 } })
+end
+
+test("a batch stops where the next craft returns under 10%", function()
+  local w, r = vendorCraft(1100)
+  local p = w.ns.Deals.craftVendor(w.P, r)
+  eq({ p.qty, p.gain, p.limitWhy }, { 5, 800, "The next one would earn less than 10% on its materials." })
+  w, r = vendorCraft(989)
+  eq(w.ns.Deals.craftVendor(w.P, r), nil)
+  eq(w.ns.Deals.cooldown(w.P, r, nil, h.NOW), nil)
+  w, r = vendorCraft(990)
+  eq({ w.ns.Deals.craftVendor(w.P, r).qty, w.ns.Deals.cooldown(w.P, r, nil, h.NOW).gain }, { 3, 90 })
+end)
+
+test("a batch shrinks to the gold carried", function()
+  local w, r = vendorCraft(2000)
+  local p = w.ns.Deals.craftVendor(withMoney(w, 3700), r)
+  eq({ p.qty, p.cash, p.limitWhy }, { 4, 3700, "That is all your gold pays for." })
+  eq(w.ns.Deals.craftVendor(withMoney(w, 899), r), nil)
+  eq(w.ns.Deals.cooldown(withMoney(w, 899), r, nil, h.NOW), nil)
+  eq(w.ns.Deals.cooldown(withMoney(w, 900), r, nil, h.NOW).cash, 900)
+end)
+
+test("owned materials are not cash, vendor materials are", function()
+  local w, r = vendorCraft(2000)
+  local p = w.ns.Deals.craftVendor(withMoney(w, 0, { [200] = 2 }), r)
+  eq({ p.qty, p.cash, #p.buys }, { 2, 0, 0 })
+  w.ns.VendorGoods = { [200] = 800 }
+  w.market.latest[200] = nil
+  eq(w.ns.Deals.craftVendor(withMoney(w, 1700), r).qty, 2)
+end)
+
+test("a flip buys whole steps it can pay for, a vendor flip part of one", function()
+  local w = flipping(6, { { 500, 4 }, { 600, 4 }, { 1000, 100 } })
+  w.market.sales[1] = { { t = h.NOW, count = 400, gross = 0 } }
+  w.ns.Pricing.saleChance = function() return 1 end
+  eq(w.ns.Deals.flip(withMoney(w, 1999), 1), nil)
+  local p = w.ns.Deals.flip(withMoney(w, 4399), 1)
+  eq({ p.qty, p.cash, p.limitWhy }, { 4, 2000, "That is all your gold pays for." })
+  eq(w.ns.Deals.flip(withMoney(w, 4400), 1).qty, 8)
+
+  w = h.world()
+  w.put(1, { vendor = 100, tiers = { { 60, 5 } } })
+  p = w.ns.Deals.vendorFlip(withMoney(w, 130), 1)
+  eq({ p.qty, p.gain, p.cash, p.limitWhy }, { 2, 80, 120, "That is all your gold pays for." })
+  eq(w.ns.Deals.vendorFlip(withMoney(w, 59), 1), nil)
+  eq(w.ns.Deals.vendorFlip(w.P, 1).limitWhy, nil)
+end)

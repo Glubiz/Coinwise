@@ -9,6 +9,8 @@ local reminded = {}
 local openKey
 local planned, plannedFor
 local counts, announced = {}, nil
+local redrawQueued = false
+local MONEY_SECONDS = 5
 local MAIL_SECONDS = 30 * 86400
 
 function App.day(t)
@@ -51,7 +53,7 @@ end })
 function App.pricing()
   local key, paid = App.marketKey(), App.char().paid
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
-    day = App.day(), now = time(), owned = owned, paid = paid and paid[key] })
+    day = App.day(), now = time(), owned = owned, paid = paid and paid[key], money = GetMoney() })
 end
 
 function App.context(minutes)
@@ -194,6 +196,17 @@ ns.Events.on("BAG_UPDATE_DELAYED", function()
   if announced == GetTime() then return end
   announced = GetTime()
   ns.Events.fire("DATA_CHANGED")
+end)
+
+-- Coins come in bursts while looting, so one redraw covers a few seconds of them.
+ns.Events.on("PLAYER_MONEY", function()
+  forget()
+  if redrawQueued then return end
+  redrawQueued = true
+  C_Timer.After(MONEY_SECONDS, function()
+    redrawQueued = false
+    ns.Events.fire("DATA_CHANGED")
+  end)
 end)
 
 ns.Events.listen("DATA_CHANGED", forget)

@@ -163,6 +163,37 @@ test("goods bought as asked cost what was paid, also after a relog and after the
   onlyB(ns2)
 end)
 
+test("the plan survives buying with the last of the gold, in the mail and after", function()
+  local ns, m, market = cheapReagent()
+  m.money = 11000
+  buyCheap(ns, market)
+  m.money = 1000
+  m.fire("PLAYER_MONEY")
+  onlyB(ns)
+  m.bags[1] = 20
+  m.fire("BAG_UPDATE_DELAYED")
+  onlyB(ns)
+end)
+
+test("a gold change replans at once and redraws once for a burst", function()
+  local ns, m = cheapReagent()
+  ns.App.char().recipes[9] = RECIPE
+  local function crafts() return ns.App.plays("town", 60).ranked[1] end
+  m.money = 0
+  eq(crafts(), nil)
+  m.money = 1100
+  m.fire("PLAYER_MONEY")
+  eq(crafts().qty, 1)
+  m.money = 2200
+  m.fire("PLAYER_MONEY")
+  eq(crafts().qty, 2)
+  eq({ #m.messages.DATA_CHANGED, #m.timers }, { 0, 1 })
+  m.timers[1][2]()
+  eq(#m.messages.DATA_CHANGED, 1)
+  m.fire("PLAYER_MONEY")
+  eq(#m.timers, 2)
+end)
+
 test("the paid record shrinks with the stock and never outlives it", function()
   local ns, m, market = cheapReagent()
   buyCheap(ns, market)

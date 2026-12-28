@@ -77,10 +77,11 @@ function Ranker.buys(result)
   return buys
 end
 
-local function whySkip(P, itemID)
+local function whySkip(P, itemID, flipWhy, vendorWhy)
   if P:bound(itemID) then return "Binds to you, so it cannot be resold." end
   local low = P:low(itemID)
   if not low then return "Not listed right now." end
+  if vendorWhy then return vendorWhy end
   if not P:commodity(itemID) then return "Gear variants share one price, so it is not flipped." end
   local usual = P:usual(itemID)
   local days = usual and usual.n or 0
@@ -90,14 +91,16 @@ local function whySkip(P, itemID)
     return "At " .. ns.Format.money(low) .. " it is not cheap against the usual " .. ns.Format.money(usual.mid) .. "."
   end
   if P:wanted(itemID) < 1 then return "You already have or list enough of it." end
-  return "Cheap, but relisting would not earn anything after the cut and the next listing."
+  return flipWhy or "Cheap, but relisting would not earn anything after the cut and the next listing."
 end
 
 function Ranker.skips(P, ids)
   local skips = {}
   for _, itemID in ipairs(ids) do
-    if not ns.Deals.flip(P, itemID) and not ns.Deals.vendorFlip(P, itemID) then
-      skips[#skips + 1] = { itemID = itemID, reason = whySkip(P, itemID) }
+    local flip, flipWhy = ns.Deals.flip(P, itemID)
+    local vendorFlip, vendorWhy = ns.Deals.vendorFlip(P, itemID)
+    if not flip and not vendorFlip then
+      skips[#skips + 1] = { itemID = itemID, reason = whySkip(P, itemID, flipWhy, vendorWhy) }
     end
   end
   return skips

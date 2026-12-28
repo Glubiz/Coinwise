@@ -93,8 +93,9 @@ local function source(a, itemID, unit)
   local net = a.P:net(itemID, unit, 1)
   local demand = math.floor(a.P:wanted(itemID))
   local item, seller = a.offers[itemID], a.sellers[itemID]
-  if item and net > item.price and demand > 0 then
+  if item and demand > 0 and ns.Deals.pays(net - item.price, item.price) and item.price <= a.P:cash() then
     local qty = item.stock and math.min(demand, item.stock) or demand
+    if item.price > 0 then qty = math.min(qty, math.floor(a.P:cash() / item.price)) end
     return { gain = net - item.price, unit = "each", score = (net - item.price) * qty, place = place(seller),
       how = (seller.name or "A vendor") .. " sells it." }
   end
@@ -178,15 +179,18 @@ local function chain(a, recipe)
   if not anyMakeable then return end
 
   local limit = math.min(ns.Deals.MAX_CRAFTS, math.floor(a.P:wanted(recipe.itemID) / yield))
-  local crafts, cost, worth, made = 0, 0, 0, nil
+  local crafts, cost, worth, made, short = 0, 0, 0, nil, false
   while crafts < limit do
     local basket, parts = chainBasket(a, recipe, crafts + 1)
     if not basket then break end
     local nextWorth = a.P:net(recipe.itemID, unit, (crafts + 1) * yield)
-    if nextWorth - worth <= basket.cost - cost then break end
+    local added = basket.cost - cost
+    if not ns.Deals.pays(nextWorth - worth - added, added) then break end
+    short = basket.cost - basket.ownedCost > a.P:cash()
+    if short then break end
     crafts, cost, worth, made = crafts + 1, basket.cost, nextWorth, parts
   end
-  if not made or #made == 0 or worth <= cost then return end
+  if not made or #made == 0 then return end
 
   local names = {}
   for i, itemID in ipairs(made) do names[i] = a.P:name(itemID) end
@@ -195,7 +199,7 @@ local function chain(a, recipe)
     kind = "chain", itemID = recipe.itemID, gain = worth - cost, unit = "for " .. crafts * yield,
     title = "Make " .. list .. " yourself for " .. a.P:name(recipe.itemID),
     why = "Crafting " .. list .. " costs less than buying it. " .. crafts .. " crafts sold at about " ..
-      money(unit) .. " each.",
+      money(unit) .. " each." .. (short and " " .. ns.Deals.NO_GOLD or ""),
     evidence = a.P:usual(recipe.itemID).n .. " days of prices",
   })
 end
@@ -207,13 +211,16 @@ local function merchantFind(a, itemID)
 
   local qty = math.floor(a.P:wanted(itemID))
   if item.stock then qty = math.min(qty, item.stock) end
+  local short = item.price * qty > a.P:cash()
+  if short then qty = math.floor(a.P:cash() / item.price) end
   if qty < 1 then return end
   local gain = a.P:net(itemID, unit, qty) - item.price * qty
-  if gain <= 0 then return end
+  if not ns.Deals.pays(gain, item.price * qty) then return end
 
   local why = (seller.name or "A vendor") .. " sells it for " .. money(item.price) .. ", the auction house pays about " ..
     money(unit) .. "."
   if item.stock then why = why .. " Stock is limited to " .. item.stock .. " at a time." end
+  if short then why = why .. " " .. ns.Deals.NO_GOLD end
   find(a, {
     kind = "merchant", itemID = itemID, gain = gain, unit = "for " .. qty, place = place(seller), why = why,
     title = "Buy " .. qty .. " x " .. a.P:name(itemID) .. " from a vendor and sell it",

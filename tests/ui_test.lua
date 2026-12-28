@@ -62,11 +62,12 @@ function Region:CreateTexture() return region("Texture", self) end
 function Region:CreateFontString() return region("FontString", self) end
 function Region:CreateLine() return region("Line", self) end
 function Region:SetScale(scale) self.scale = scale end
+function Region:RegisterForDrag(button) self.drag = button end
 function Region:GetCenter() return self.cx, self.cy end
 function Region:GetEffectiveScale() return self.effectiveScale or 1 end
 function Region:SetTexture(texture) self.texture = texture end
 for _, name in ipairs({ "SetFrameStrata", "SetToplevel", "EnableMouse", "SetMovable", "SetClampedToScreen",
-  "SetDontSavePosition", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
+  "SetDontSavePosition", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
   "SetFrameLevel", "SetHighlightTexture", "SetTexCoord", "SetColorTexture", "SetTextColor", "SetJustifyH", "SetJustifyV", "SetThickness", "SetStartPoint",
   "SetEndPoint" }) do
   Region[name] = function() end
@@ -329,6 +330,24 @@ local function whole(s)
   local lines = math.ceil(#s.text * s.size * CHAR / s.w)
   return lines <= (s.wrap and (s.maxLines or lines) or 1)
 end
+
+test("page totals only add up what the carried gold pays for together", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  for id = 1, 2 do
+    ns.App.db.items[id] = { name = "Thing " .. id, vendor = 200, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, qty = 10, tiers = { { 100, 10 } } }
+  end
+  market.lastScan = m.now
+  m.money = 1500
+  open(ns, m)
+  eq(#rows(auction()), 2)
+  has(auction(), "Spend about 10s to make about 10s,")
+  m.money = 2000
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "Spend about 20s to make about 20s,")
+end)
 
 test("empty views say what to do", function()
   local ns, m = boot()
@@ -985,6 +1004,7 @@ test("dragging moves the button round the minimap edge and survives a reload", f
   local b = minimapButton()
   -- Straight above the centre, in screen pixels at the minimap's scale of 0.5.
   m.cursorX, m.cursorY = 500, 400
+  eq(b.drag, "LeftButton")
   b.scripts.OnDragStart(b)
   b.scripts.OnUpdate(b)
   b.scripts.OnDragStop(b)

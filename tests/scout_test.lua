@@ -95,9 +95,10 @@ end
 
 test("merchant item must be below the value after the cut", function()
   -- 20 units a day at 75% chance: net is 712.5 + nothing from a vendor, less the 1c minimum deposit.
-  local w, extra = merchantWorld(713, 6)
+  -- 20 fetch 14249 after the cut, so 647 is the dearest price that still returns 10%.
+  local w, extra = merchantWorld(648, 6)
   eq(ofKind(find(w, extra), "merchant"), {})
-  w, extra = merchantWorld(700, 6)
+  w, extra = merchantWorld(647, 6)
   eq(#ofKind(find(w, extra), "merchant"), 1)
   w, extra = merchantWorld(100, 4)
   eq(ofKind(find(w, extra), "merchant"), {})
@@ -246,11 +247,52 @@ test("an absurd single listing is never a find", function()
 end)
 
 test("an absurd listing today does not raise the price a find is built on", function()
-  local w, extra = merchantWorld(700, 6)
+  local w, extra = merchantWorld(600, 6)
   w.market.latest[1] = { t = h.NOW, qty = 1, tiers = { { ABSURD, 1 } } }
   w.ns.History.record(w.market.history, 1, h.DAY, 1000, 200)
   for _, f in ipairs(find(w, extra)) do eq(f.gain < 100000, true, f.kind) end
   w, extra = scarceWorld(9, 1, ABSURD)
   local f = ofKind(find(w, extra), "scarce")[1]
   eq(f.gain < 1000, true)
+end)
+
+local function rich(w, money)
+  w.P.money = money
+  return w
+end
+
+test("a chain under 10% or past your gold is not a find", function()
+  -- 10 sell a day at 7125 each less the deposit, so 7124 a craft against two parts.
+  local function dearReagent(partPrice)
+    local w = chainWorld(partPrice)
+    w.market.latest[2].tiers = { { 10000, 100 } }
+    return w
+  end
+  eq(ofKind(find(dearReagent(3300)), "chain"), {})
+  eq(#ofKind(find(dearReagent(3200)), "chain"), 1)
+  eq(ofKind(find(rich(chainWorld(1000), 1999)), "chain"), {})
+  local f = ofKind(find(rich(chainWorld(1000), 6000)), "chain")[1]
+  eq({ f.unit, f.why:find("That is all your gold pays for.", 1, true) ~= nil }, { "for 3", true })
+end)
+
+test("a merchant find needs 10% and the gold for it", function()
+  local w, extra = merchantWorld(700, 6)
+  eq(ofKind(find(w, extra), "merchant"), {})
+  w, extra = merchantWorld(600, 6)
+  eq(ofKind(find(rich(w, 599), extra), "merchant"), {})
+  local f = ofKind(find(rich(w, 1300), extra), "merchant")[1]
+  eq({ f.unit, f.why:find("That is all your gold pays for.", 1, true) ~= nil }, { "for 2", true })
+end)
+
+test("a vendor source needs 10% and the gold for one", function()
+  local function source(price, money)
+    local w = rich(scarceWorld(9, 5), money)
+    local merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [1] = { price = price } } } }
+    return ofKind(find(w, { merchants = merchants }), "scarce")[1]
+  end
+  -- One sells for 712.
+  eq(source(700), nil)
+  eq(source(100, 99), nil)
+  local f = source(100, 100)
+  eq(f.score, f.gain)
 end)

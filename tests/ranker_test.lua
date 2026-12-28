@@ -75,6 +75,21 @@ test("skips say why", function()
   })
 end)
 
+test("skips say when the return or the gold is too small", function()
+  local w = h.world()
+  w.put(1, { vendor = 105, tiers = { { 100, 20 } } })
+  w.put(2, { vendor = 200, tiers = { { 100, 20 } } })
+  w.put(3, { tiers = { { 500, 4 }, { 1000, 100 } }, usual = 1000, days = 6 })
+  w.put(4, { tiers = { { 600, 4 }, { 860, 100 } }, usual = 1000, days = 6 })
+  w.P.money = 99
+  eq(w.ns.Ranker.skips(w.P, { 1, 2, 3, 4 }), {
+    { itemID = 1, reason = "A vendor pays more, but under 10% more than it costs." },
+    { itemID = 2, reason = "You do not carry enough gold to buy it." },
+    { itemID = 3, reason = "You do not carry enough gold to buy it." },
+    { itemID = 4, reason = "Cheap, but relisting would earn less than 10% on what it costs." },
+  })
+end)
+
 test("an empty market gives empty lists", function()
   local w = h.world()
   local result = w.ns.Ranker.plays({ P = w.P, mode = "town", minutes = 60, now = h.NOW })
