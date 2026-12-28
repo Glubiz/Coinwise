@@ -384,9 +384,9 @@ ns.Events.listen("BUY_DONE", function(itemID, qty, total)
   if request then request() end
 end)
 
-ns.Events.listen("BUY_FAILED", function(itemID, text)
+ns.Events.listen("BUY_FAILED", function(itemID, text, lost)
   if buying.itemID ~= itemID then return end
-  if buying.stage == "confirming" then
+  if lost then
     unknown = { itemID = itemID, text = text }
   else
     w.message = text

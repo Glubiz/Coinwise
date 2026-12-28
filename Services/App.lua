@@ -49,8 +49,9 @@ local owned = setmetatable({}, { __index = function(_, itemID)
 end })
 
 function App.pricing()
-  return ns.Pricing.new({ market = ns.DB.market(App.db, App.marketKey()), items = App.db.items,
-    day = App.day(), now = time(), owned = owned })
+  local key, paid = App.marketKey(), App.char().paid
+  return ns.Pricing.new({ market = ns.DB.market(App.db, key), items = App.db.items,
+    day = App.day(), now = time(), owned = owned, paid = paid and paid[key] })
 end
 
 function App.context(minutes)
@@ -148,7 +149,29 @@ local function settleMail()
   end
 end
 
-ns.Events.listen("BUY_DONE", function(itemID, qty)
+-- A paid price covers only units you still have, so it never outlives the goods.
+local function trimPaid()
+  for _, records in pairs(App.char().paid or {}) do
+    for itemID, record in pairs(records) do
+      record.qty = math.min(record.qty, carried(itemID) + inMail(itemID))
+      if record.qty <= 0 then records[itemID] = nil end
+    end
+  end
+end
+
+local function remember(itemID, qty, total)
+  trimPaid()
+  local char, key = App.char(), App.marketKey()
+  char.paid = char.paid or {}
+  char.paid[key] = char.paid[key] or {}
+  local record = char.paid[key][itemID] or { qty = 0, unit = 0 }
+  record.unit = (record.unit * record.qty + total) / (record.qty + qty)
+  record.qty = record.qty + qty
+  char.paid[key][itemID] = record
+end
+
+ns.Events.listen("BUY_DONE", function(itemID, qty, total)
+  remember(itemID, qty, total)
   local char = App.char()
   char.bought = char.bought or {}
   local entry = char.bought[itemID] or { qty = 0, had = carried(itemID) }
@@ -160,6 +183,7 @@ end)
 
 ns.Events.on("BAG_UPDATE_DELAYED", function()
   settleMail()
+  trimPaid()
   local changed = false
   for itemID, count in pairs(counts) do
     if carried(itemID) + inMail(itemID) ~= count then changed = true end

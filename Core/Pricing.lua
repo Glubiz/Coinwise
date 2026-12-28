@@ -16,7 +16,7 @@ local BOUND = { [1] = true, [4] = true }
 
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
-    stock = context.owned or {}, usuals = {} }, Pricing)
+    stock = context.owned or {}, paid = context.paid or {}, usuals = {} }, Pricing)
 end
 
 function Pricing:usual(id)
@@ -132,17 +132,29 @@ function Pricing:wanted(id)
   return math.max(0, self:demand(id) - self:owned(id) - (latest and latest.mine or 0))
 end
 
--- What using your own units gives up: the sale they would have made, and never nothing.
-function Pricing:ownedValue(id, qty)
+-- The sale your own units would have made, and never nothing.
+function Pricing:saleValue(id, qty)
   local vendor = (self:vendor(id) or 0) * qty
-  local unit = self:sell(id) or self:low(id)
+  local unit = self:sell(id)
   if not unit then
-    local usual = self:usual(id)
-    unit = usual and usual.mid
+    -- One absurd listing must not set the value, so the usual price caps it.
+    local low, usual = self:low(id), self:usual(id)
+    unit = low
+    if usual then unit = math.min(low or usual.mid, usual.mid) end
   end
   local value = vendor
   if unit and not self:bound(id) then value = math.max(value, self:net(id, unit, qty)) end
   local shop = ns.VendorGoods and ns.VendorGoods[id]
   if shop then value = math.min(value, shop * qty) end
   return math.max(value, qty)
+end
+
+-- What using your own units costs: units bought through Coinwise never more than you paid.
+function Pricing:ownedValue(id, qty)
+  local record = self.paid[id]
+  local bought = record and math.min(qty, record.qty) or 0
+  if bought == 0 then return self:saleValue(id, qty) end
+  local cost = math.min(self:saleValue(id, bought), math.floor(record.unit * bought + 0.5))
+  if qty > bought then cost = cost + self:saleValue(id, qty - bought) end
+  return cost
 end

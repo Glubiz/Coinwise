@@ -112,3 +112,82 @@ test("bag changes refresh owned counts and announce it once per frame", function
   eq(ns.App.pricing():owned(10), 4)
   eq(#m.messages.DATA_CHANGED, 1)
 end)
+
+-- 2 A + 1 B makes one product. 20 A are listed at 500, then 1500, against a usual 1000.
+local function cheapReagent()
+  local ns, m = mock.boot()
+  ns.VendorGoods = {}
+  local market, today = ns.DB.market(ns.App.db, ns.App.marketKey()), ns.App.day()
+  local function put(id, usual, tiers)
+    ns.App.db.items[id] = { name = "Thing " .. id, stack = 20, commodity = true }
+    local qty = 0
+    for _, tier in ipairs(tiers) do qty = qty + tier[2] end
+    market.latest[id] = { t = m.now, qty = qty, tiers = tiers }
+    for ago = 0, 5 do ns.History.record(market.history, id, today - ago, usual, qty) end
+  end
+  put(1, 1000, { { 500, 20 }, { 1500, 200 } })
+  put(2, 100, { { 100, 500 } })
+  put(3, 2000, { { 2000, 100 } })
+  return ns, m, market
+end
+
+local RECIPE = { id = 9, itemID = 3, min = 1, reagents = { { 1, 2 }, { 2, 1 } } }
+
+local function buyCheap(ns, market)
+  eq(ns.Deals.craft(ns.App.pricing(), RECIPE).gain, 3249)
+  table.remove(market.latest[1].tiers, 1)
+  ns.Events.fire("BUY_DONE", 1, 20, 10000)
+end
+
+local function onlyB(ns)
+  local play = ns.Deals.craft(ns.App.pricing(), RECIPE)
+  eq({ play.qty, #play.buys, play.buys[1].itemID, play.gain }, { 10, 1, 2, 3249 })
+end
+
+local function paid(ns)
+  local all = ns.App.char().paid
+  return all and all[ns.App.marketKey()][1]
+end
+
+test("goods bought as asked cost what was paid, also after a relog and after the mail is taken", function()
+  local ns, _, market = cheapReagent()
+  buyCheap(ns, market)
+  onlyB(ns)
+  local ns2, m2 = mock.boot({ saved = ns.App.db })
+  ns2.VendorGoods = {}
+  onlyB(ns2)
+  m2.bags[1] = 20
+  m2.fire("BAG_UPDATE_DELAYED")
+  eq(ns2.App.char().bought[1], nil)
+  eq(paid(ns2), { qty = 20, unit = 500 })
+  onlyB(ns2)
+end)
+
+test("the paid record shrinks with the stock and never outlives it", function()
+  local ns, m, market = cheapReagent()
+  buyCheap(ns, market)
+  m.bags[1] = 20
+  m.fire("BAG_UPDATE_DELAYED")
+  m.bags[1] = 4
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(paid(ns), { qty = 4, unit = 500 })
+  local P = ns.App.pricing()
+  eq(P:ownedValue(1, 4), 2000)
+  m.bags[1] = 10
+  m.fire("BAG_UPDATE_DELAYED")
+  P = ns.App.pricing()
+  eq(P:ownedValue(1, 10), 2000 + P:net(1, P:sell(1), 6))
+  m.bags[1] = 0
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(paid(ns), nil)
+end)
+
+test("saved data without a paid record still plans", function()
+  local ns, m, market = cheapReagent()
+  table.remove(market.latest[1].tiers, 1)
+  ns.App.char().bought = { [1] = { qty = 20, had = 0, t = m.now } }
+  local P = ns.App.pricing()
+  eq(P:ownedValue(1, 20), P:net(1, P:sell(1), 20))
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(ns.App.char().paid, nil)
+end)

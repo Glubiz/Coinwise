@@ -118,3 +118,19 @@ test("openNative searches in Blizzard's frame", function()
   eq({ searched, clicked }, { "Herb", true })
   AuctionHouseFrame = nil
 end)
+
+test("only a purchase replaced or cut off while confirming has an unknown outcome", function()
+  local function failed(confirming, finish)
+    local ns, m = ready()
+    ns.Buyer.start(10, 5, 100)
+    m.fire("COMMODITY_PRICE_UPDATED", 94, 470)
+    if confirming then ns.Buyer.confirm(470) end
+    finish(ns, m)
+    return m.messages.BUY_FAILED[1][3] == true
+  end
+  local function replaced() C_AuctionHouse.StartCommoditiesPurchase(99, 1) end
+  local function closed(_, m) m.fire("AUCTION_HOUSE_CLOSED") end
+  eq({ failed(true, replaced), failed(true, closed), failed(false, replaced), failed(false, closed) },
+    { true, true, false, false })
+  eq(failed(true, function(_, m) m.fire("COMMODITY_PURCHASE_FAILED") end), false)
+end)

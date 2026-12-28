@@ -214,3 +214,10 @@ test("gear gets no flip and no auction sale price", function()
     eq({ w.ns.Deals.flip(w.P, 1) ~= nil, w.P:sell(1) }, { true, 500 })
   end
 end)
+
+test("an absurd listing does not raise what an owned reagent is worth", function()
+  local w = h.world()
+  w.put(1, { tiers = { { 5000000, 1 } }, usual = 1000, qty = 1, days = 6, stack = 20 })
+  eq(w.P:sell(1), nil)
+  eq(w.P:ownedValue(1, 2), w.P:net(1, 1000, 2))
+end)

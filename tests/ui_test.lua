@@ -569,6 +569,29 @@ test("the mail notice ends when dismissed or another item is bought", function()
   eq(allText(auction()):find("Check your mail", 1, true), nil)
 end)
 
+test("an expired quote or a failed purchase goes back to the buy button", function()
+  local function expired(_, m)
+    m.quoteSeconds = 0
+    click(auction(), "Confirm ")
+  end
+  local function failed(_, m)
+    click(auction(), "Confirm ")
+    m.fire("COMMODITY_PURCHASE_FAILED")
+  end
+  for text, finish in pairs({ ["quote ran out"] = expired, ["did not go through"] = failed }) do
+    local ns, m = boot()
+    fill(ns, m)
+    open(ns, m)
+    quote(ns, m, 0.9)
+    finish(ns, m)
+    m.wait()
+    has(auction(), text)
+    eq(button(auction(), "I checked my mail"), nil, text)
+    eq(button(auction(), "Dismiss"), nil, text)
+    assert(button(auction(), "Buy %d+ for"), text)
+  end
+end)
+
 test("a refused quote cannot be confirmed", function()
   local ns, m = boot()
   fill(ns, m)

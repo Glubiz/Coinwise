@@ -12,15 +12,16 @@ local function call(name, ...)
   calling = false
 end
 
-local function refuse(itemID, text)
-  ns.Events.fire("BUY_FAILED", itemID, text)
+-- unknown: the purchase may have gone through anyway.
+local function refuse(itemID, text, unknown)
+  ns.Events.fire("BUY_FAILED", itemID, text, unknown)
   return false, text
 end
 
-local function fail(text)
+local function fail(text, unknown)
   local itemID = pending.itemID
   pending = nil
-  refuse(itemID, text)
+  refuse(itemID, text, unknown)
 end
 
 -- Call only from OnClick: starting a purchase needs a hardware event.
@@ -74,7 +75,7 @@ end
 local function replaced()
   if calling or not pending then return end
   fail(pending.confirming and "Another purchase took over. Check your mail to see what was bought."
-    or "Another purchase replaced this one. Try again.")
+    or "Another purchase replaced this one. Try again.", pending.confirming)
 end
 
 for _, name in ipairs({ "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase" }) do
@@ -130,5 +131,5 @@ end)
 ns.Events.on("AUCTION_HOUSE_CLOSED", function()
   if not pending then return end
   fail(pending.confirming and "The auction house closed. Check your mail to see whether it was bought."
-    or "The auction house closed. Nothing was bought.")
+    or "The auction house closed. Nothing was bought.", pending.confirming)
 end)
