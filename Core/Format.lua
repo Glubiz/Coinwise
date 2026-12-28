@@ -18,6 +18,20 @@ function Format.money(copper)
   return pair(math.floor(copper / 100), "s", math.floor(copper % 100), "c")
 end
 
+-- Only the largest coin, rounded down, for a line with room for two amounts.
+function Format.rough(copper)
+  local unit = copper >= 10000 and 10000 or copper >= 100 and 100 or 1
+  return Format.money(copper - copper % unit)
+end
+
+function Format.split(coins, loot)
+  return "Coins " .. Format.rough(coins) .. ", loot about " .. Format.rough(loot)
+end
+
+function Format.unpriced(n)
+  return n .. (n == 1 and " item" or " items") .. " without a price"
+end
+
 function Format.duration(sec)
   local minutes = math.floor(sec / 60 + 0.5)
   if sec > 0 and minutes == 0 then minutes = 1 end

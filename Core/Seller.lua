@@ -6,9 +6,12 @@ ns.Seller = Seller
 
 local money = ns.Format.money
 local DAY_NAMES = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
-local ORDER = { list = 1, lower = 2, vendor = 3, wait = 4, none = 5 }
+local ORDER = { list = 1, lower = 2, vendor = 3, test = 4, wait = 5, none = 6 }
 -- Days of prices before a price is called usual, and percent of it under which waiting is better.
 local USUAL_DAYS, LOW_PERCENT = 5, 90
+local MOVED = "The price moved a lot lately, so the usual price and weekly peaks do not count for now."
+-- A price older than this may be out of date.
+Seller.OLD_SECONDS = 3600
 -- However badly an item sells, no more than three lost deposits are counted for one sale.
 local LEAST_CHANCE = 0.25
 
@@ -56,11 +59,18 @@ local function figures(item, qty, unit, cut, lost)
   end
 end
 
-local function vendorWins(P, item, low)
-  if item.free <= 0 or not P:vendorProven(item.itemID) then return false end
+-- True when the item's price was not seen lately, by a scan or on its own.
+function Seller.old(P, itemID)
+  local latest = P.market.latest[itemID]
+  return not latest or not latest.t or latest.t > P.now or P.now - latest.t > Seller.OLD_SECONDS
+end
+
+-- `price` is what a vendor pays, or is said to pay, for one.
+local function vendorWins(P, item, low, price)
+  if item.free <= 0 or not price then return false end
   -- Against the better of today's and the usual price: a poor day is a reason to wait, not to give up.
-  local unit = math.max(low, item.usual and item.usual.mid or 0)
-  return P:vendorFloor(item.itemID) * item.free > P:net(item.itemID, unit, item.free)
+  local unit = item.usual and not item.moved and math.max(low, item.usual.mid) or low
+  return price * item.free > math.max(0, P:net(item.itemID, unit, item.free))
 end
 
 -- `low` is what others ask, as far as the shown price is exact.
@@ -72,10 +82,14 @@ local function advise(P, item, args)
   end
   if not low then
     return verdict(item, "none", "No advice yet", "Nobody else listed it at the last scan, so today's price is missing." ..
-      (usual and " It usually goes for " .. money(usual.mid) .. "." or ""))
+      (usual and not item.moved and " It usually goes for " .. money(usual.mid) .. "." or ""))
   end
-  if vendorWins(P, item, low) then
-    local price = P:vendorFloor(itemID)
+  local price = P:vendor(itemID)
+  if vendorWins(P, item, low, price) and not P:vendorProven(itemID) and P:vendorSellable(itemID) then
+    return verdict(item, "test", "Sell 1 to a vendor first", "The game lists " .. money(price) ..
+      " each. If a vendor really pays that, it beats an auction.", "Sell one to any vendor, then look here again.")
+  end
+  if P:vendorProven(itemID) and vendorWins(P, item, low, price) then
     figures(item, item.free, price, 0)
     return verdict(item, "vendor", "Sell " .. item.free .. " to a vendor", "A vendor has paid you " .. money(price) ..
       " each before. An auction is expected to bring less." ..
@@ -92,12 +106,12 @@ local function advise(P, item, args)
     return verdict(item, "wait", "Wait for " .. money(item.breakEven) .. " or more", "Others ask " .. money(low) ..
       ". You need more than that to make a profit." .. stay)
   end
-  local peak = weeklyPeak(P, itemID, low)
+  local peak = not item.moved and weeklyPeak(P, itemID, low)
   if peak then
     return verdict(item, "wait", "Wait for " .. DAY_NAMES[peak.sellDay], "It tends to be dearest then, near " ..
       money(peak.sellAt) .. ". Seen in " .. peak.seen .. " of " .. peak.of .. " weeks." .. stay)
   end
-  local known = usual and usual.n >= USUAL_DAYS
+  local known = usual and usual.n >= USUAL_DAYS and not item.moved
   if known and low * 100 < usual.mid * LOW_PERCENT then
     return verdict(item, "wait", "Wait for a better price", "Today's lowest is " .. money(low) .. ". It usually goes for " ..
       money(usual.mid) .. "." .. stay)
@@ -136,7 +150,9 @@ local function advise(P, item, args)
   figures(item, n, low, P.cut)
   item.price = low
   local reason = "The price is about as usual."
-  if not known then
+  if item.moved then
+    reason = "Others ask " .. money(low) .. "."
+  elseif not known then
     local days = usual and usual.n or 0
     reason = "A first guess, from only " .. days .. (days == 1 and " day" or " days") .. " of prices."
   elseif low > usual.mid then
@@ -159,17 +175,20 @@ local function describe(P, itemID, args)
   if qty <= 0 then return nil end
   local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = inBags + mail,
     listed = listed, paid = math.min(paid, qty), unit = unit, low = P:low(itemID), usual = P:usual(itemID),
-    sold = P:sold(itemID) }
+    sold = P:sold(itemID), moved = P:moved(itemID) }
   if unit then item.breakEven = Seller.breakEven(P, itemID, qty, unit) end
   item.ask = listed > 0 and ns.Ledger.asked(args.log, itemID, args.key, args.now) or nil
   item.place = listed == qty and "Listed" or listed > 0 and "Partly listed" or inBags == 0 and "In the mail" or "Not listed"
   advise(P, item, args)
+  local priced = item.verdict == "list" or item.verdict == "lower" or item.verdict == "wait"
+  if item.moved and priced then item.reason = item.reason .. " " .. MOVED end
   -- Without a price there is nothing to say about goods that cost nothing and are not for sale.
   if item.verdict == "none" and not unit and listed == 0 then return nil end
-  -- A vendor's claim is only a hint until one has paid.
+  -- A vendor's claim is only a hint until one has paid it lately.
   local claim = P:vendor(itemID)
-  if claim and item.low and not P:vendorProven(itemID) and claim > item.low * (1 - P.cut) then
-    item.hint = "The game lists a vendor price of " .. money(claim) .. ", but no vendor has paid it to you yet."
+  local better = claim and item.low and not P:vendorProven(itemID) and claim > item.low * (1 - P.cut)
+  if better or item.verdict == "test" then
+    item.hint = P:vendorStale(itemID) or "The game lists a vendor price of " .. money(claim) .. ", but no vendor has paid it to you yet."
   end
   return item
 end

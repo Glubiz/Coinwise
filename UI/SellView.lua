@@ -4,8 +4,8 @@ local Theme = ns.Theme
 
 local PAD, ROW_HEIGHT, LIST_TOP, TIED_HEIGHT = 18, 68, 38, 122
 local FACT_HEIGHT, FACTS = 28, 5
-local LABEL = { list = "List it", lower = "Lower price", vendor = "Sell to vendor", wait = "Wait", none = "No advice" }
-local COLOR = { list = "profit", lower = "warn", vendor = "profit", wait = "accent", none = "secondary" }
+local LABEL = { list = "List it", lower = "Lower price", vendor = "Sell to vendor", test = "Try a vendor", wait = "Wait", none = "No advice" }
+local COLOR = { list = "profit", lower = "warn", vendor = "profit", test = "accent", wait = "accent", none = "secondary" }
 
 local w = { facts = {} }
 local list, redraw, cache, current, message
@@ -35,7 +35,9 @@ local function fillRow(row, item)
   row.icon:SetItem(item.itemID, item.qty)
   row.name:SetText(Theme.name(ns.App.pricing(), item.itemID))
   Theme.nameColor(row.name, item.itemID)
-  row.place:SetText(item.place)
+  local old = item.price ~= nil and ns.Seller.old(ns.App.pricing(), item.itemID)
+  row.place:SetText(old and "Old price" or item.place)
+  Theme.color(row.place, old and "warn" or "secondary")
   row.verdict:SetText(LABEL[item.verdict])
   Theme.color(row.verdict, COLOR[item.verdict])
   local tall = row.name:GetStringHeight()
@@ -85,6 +87,7 @@ local function build(page, width, height, request)
   Theme.place(w.icon, panel, 0, 0)
   w.name = Theme.text(panel, 20, "text", detail - 74, true)
   w.name:SetMaxLines(2)
+  w.old = Theme.text(panel, 16, "warn", detail, true)
   w.headline = Theme.text(panel, 18, "profit", detail, true)
   w.reason = Theme.text(panel, 16, "text", detail, true)
   w.figures = Theme.figuresCard(panel, detail, { "You paid", "You get back", "Profit" })
@@ -138,7 +141,7 @@ local function drawFacts(item)
   local facts = {
     { "Lowest price that makes a profit", item.breakEven and Theme.money(item.breakEven) or "No cost recorded" },
     { "Cheapest from others", item.low and Theme.money(item.low) or "None listed" },
-    { "Usual price", usual and Theme.money(usual.mid) or "Not known" },
+    { "Usual price", item.moved and "Price moved" or usual and Theme.money(usual.mid) or "Not known" },
     { "You sold in two weeks", tostring(item.sold) },
   }
   if item.ask then facts[5] = { "You ask", Theme.money(item.ask) } end
@@ -158,6 +161,9 @@ local function drawDetail(P, item)
   local name = w.name:GetStringHeight()
   Theme.place(w.name, w.detail, 74, math.max(0, math.floor((60 - name) / 2)))
   flow.y = math.max(60, name) + 10
+  local priced = item.price ~= nil or item.verdict == "wait"
+  flow.say(w.old, priced and ns.Seller.old(P, item.itemID) and
+    "This price may be out of date. Scan again before you list." or nil, 6)
   Theme.color(w.headline, COLOR[item.verdict])
   flow.say(w.headline, Theme.coins(item.headline), 6)
   flow.say(w.reason, Theme.coins(item.reason), 10)
@@ -172,10 +178,7 @@ local function drawDetail(P, item)
   flow.put(w.card, w.card:GetHeight(), 10)
   flow.say(w.hint, item.hint and Theme.coins(item.hint), 8)
   flow.say(w.how, item.how and Theme.coins(item.how), 8)
-  local _, age = Theme.age()
-  local status = message
-  if not status and age == "warn" then status = "These prices are old. Scan again first." end
-  flow.say(w.status, status, 8)
+  flow.say(w.status, message, 8)
   -- The button stands at the bottom; a long text makes the window taller.
   local extra = math.max(0, math.ceil(flow.y + 66 - w.height))
   ns.AuctionView.stretch(extra)

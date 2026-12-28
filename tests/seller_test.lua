@@ -15,7 +15,8 @@ local function goods(spec, held, opts)
   end
   if opts.setup then opts.setup(w) end
   local P = w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW,
-    vendorSeen = w.db.vendorSeen, neutral = opts.neutral })
+    vendorSeen = w.db.vendorSeen, vendorSold = w.db.vendorSold, neutral = opts.neutral,
+    unpriced = opts.unpriced })
   local list = w.ns.Seller.list(P, { holdings = holdings, key = "test", log = log, now = h.NOW,
     count = function(id) return id == 1 and held.bags or 0 end })
   return list[1], P, w
@@ -117,6 +118,66 @@ test("a vendor is advised only once one has paid, and only when that beats the a
   -- An auction that loses money on its deposit does not make an unproven price any better.
   item = goods(flat(1, { vendor = 5000 }), { bags = 5 })
   assert(item.verdict ~= "vendor", "unproven, against a losing auction")
+end)
+
+test("a vendor needs a sale of the last 7 days at the price the game still shows, else one is sold first", function()
+  local held = { record = { qty = 5, unit = 10 }, bags = 5 }
+  local function proof(age, claim)
+    return goods(flat(100, { vendor = 500, proven = true }), held, { setup = function(w)
+      w.db.vendorSold[1] = age and { t = h.NOW - age, claim = claim }
+    end })
+  end
+  eq(proof(7 * DAY, 500).verdict, "vendor")
+  for _, case in ipairs({ { 9 * DAY, 500, "You last sold this to a vendor 9 days ago. Sell one again first." },
+    { 60, 400, "The game's vendor price changed since you sold this. Sell one again first." },
+    { nil, nil, "You sold this to a vendor before, on an unknown day. Sell one again first." } }) do
+    local item = proof(case[1], case[2])
+    eq({ item.verdict, item.headline, item.hint, item.back }, { "test", "Sell 1 to a vendor first", case[3] })
+  end
+  local item = goods(flat(100, { vendor = 500 }), held)
+  eq({ item.verdict, item.headline }, { "test", "Sell 1 to a vendor first" })
+  item = goods(flat(100, { vendor = 500 }), held, { setup = function(w) w.db.vendorSeen[1] = 0 end })
+  eq({ item.verdict, item.hint }, { "list" }, "a vendor refused it")
+  item = goods(flat(100, { vendor = 500 }), held, { unpriced = setmetatable({}, { __index = function(cache, id)
+    cache[id] = true
+    return true
+  end }) })
+  eq({ item.verdict, item.hint }, { "list" }, "the game's own tooltip offers no price")
+end)
+
+test("a market that moved is not waited on, and the advice says why", function()
+  local MOVED = "The price moved a lot lately, so the usual price and weekly peaks do not count for now."
+  local function moved(w) w.market.moved = { [1] = { day = h.DAY, price = 1000 } } end
+  local held = { record = { qty = 5, unit = 10 }, bags = 5 }
+  local item = goods(flat(1000, { usual = 2000 }), held)
+  eq(item.headline, "Wait for a better price")
+  item = goods(flat(1000, { usual = 2000 }), held, { setup = moved })
+  eq({ item.verdict, item.reason }, { "list", "Others ask 10s. " .. MOVED })
+  local function peak(alsoMoved)
+    return goods({ tiers = { { 1000, 100 } } }, held, { setup = function(w)
+      local tomorrow = w.ns.History.weekday(h.DAY + 1)
+      w.market.history[1] = {}
+      for ago = 0, 34 do
+        local price = w.ns.History.weekday(h.DAY - ago) == tomorrow and 1500 or 1000
+        w.ns.History.record(w.market.history, 1, h.DAY - ago, price, 100)
+      end
+      if alsoMoved then moved(w) end
+    end })
+  end
+  eq({ peak(false).verdict, peak(true).verdict }, { "wait", "list" })
+  -- A loss is a loss whatever the market does.
+  item = goods(flat(1000, { usual = 2000 }), { record = { qty = 5, unit = 990 }, bags = 5 }, { setup = moved })
+  eq(item.verdict, "wait")
+  assert(item.reason:find(MOVED, 1, true), item.reason)
+end)
+
+test("a price is old an hour after it was seen, also when only the item was looked up", function()
+  local _, P, w = goods(flat(1000), { bags = 5 })
+  eq(w.ns.Seller.old(P, 1), false)
+  w.market.latest[1].t = h.NOW - 3601
+  eq(w.ns.Seller.old(P, 1), true)
+  w.market.latest[1].t = h.NOW + 60
+  eq(w.ns.Seller.old(P, 1), true)
 end)
 
 test("missing data gives no advice and names what is missing", function()
@@ -226,4 +287,13 @@ test("learning never raises an amount, a limit or the value of your own goods", 
       eq({ after.room, after.fits, after.overFits, after.stock }, { before.room, before.fits, before.overFits, before.stock })
     end
   end
+end)
+
+test("what was learned and a moved market both hold back resale", function()
+  local lesson = function(w, id) w.ns.Ledger.compare(w.market, id, 700, 1000, h.NOW) end
+  local _, P, w = advice(lesson)
+  w.market.moved = { [1] = { day = h.DAY, price = 500 } }
+  local play, why = w.ns.Deals.flip(P, 1)
+  eq({ play, why }, { nil, w.ns.Deals.MOVED })
+  eq(P:sell(3), 700)
 end)

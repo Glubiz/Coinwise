@@ -267,3 +267,73 @@ test("your goods are listed with advice, without bound copies", function()
   local item = ns.App.goods()[1]
   eq({ item.verdict, item.ask, item.listed }, { "lower", 120, 5 })
 end)
+
+test("a post that failed leaves nothing in the log, and the one after it is logged at its own price", function()
+  local ns, m = boot(nil, 10)
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 2, 4, 111)
+  m.advance(11)
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 2, 6, 222)
+  m.bags[1] = 4
+  m.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  local char = ns.App.char()
+  local posts = char.profit.posts[1]
+  eq({ #posts, posts[1].n, posts[1].price, posts[1].deposit }, { 1, 6, 222, 10 })
+  eq(char.holdings[ns.App.marketKey()][1].listed, 6)
+  m.advance(11)
+  m.fire("AUCTION_HOUSE_AUCTION_CREATED", 2)
+  eq(#char.profit.posts[1], 1)
+end)
+
+test("of two posts the one whose goods left is logged", function()
+  local ns, m = boot(nil, 10)
+  buy(ns, m, 1, 10, 1000)
+  buy(ns, m, 2, 5, 1000)
+  bags(m, { [1] = 10, [2] = 5 })
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 2, 4, 111)
+  C_AuctionHouse.PostCommodity({ itemID = 2 }, 2, 5, 333)
+  m.bags[2] = 0
+  m.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  local posts = ns.App.char().profit.posts
+  eq({ posts[1], #posts[2], posts[2][1].price }, { nil, 1, 333 })
+end)
+
+test("a sale of goods that had gone missing keeps their cost in the log", function()
+  local ns, m = boot()
+  ns.App.char().holdings[ns.App.marketKey()] = {}
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  bags(m, { [1] = 4 })
+  -- Six are set aside, yet the auction house listed all ten.
+  ns.Holdings.seen(ns.App.char().holdings[ns.App.marketKey()], 1, 10, time())
+  local paid, cost = ns.Holdings.sale(ns.App.char().holdings, ns.App.char().holdings[ns.App.marketKey()], 1, 10, 2000, time())
+  eq({ paid, cost }, { 10, 1000 })
+end)
+
+test("a vendor sale proves the price, dates it and enters the log at once", function()
+  local ns, m = boot()
+  m.itemInfo[1] = { name = "Herb", vendor = 150 }
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  m.fire("MERCHANT_SHOW")
+  m.buyback = { { id = 1, price = 1500, qty = 10 } }
+  m.fire("MERCHANT_UPDATE")
+  local _, sum = summary(ns)
+  eq({ sum.real, ns.App.pricing():vendorProven(1) }, { 500, true })
+  m.advance(8 * DAY)
+  eq(ns.App.pricing():vendorProven(1), false)
+end)
+
+test("returned auctions still teach when the inbox was read empty first", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey(true))
+  buy(ns, m, 1, 5, 500)
+  bags(m, { [1] = 5 })
+  inbox(m, {})
+  local mail = back("Herb", 1, 5)
+  inbox(m, { mail })
+  inbox(m, {})
+  inbox(m, { mail })
+  eq({ #market.misses[1], market.misses[1][1].n }, { 1, 5 })
+end)

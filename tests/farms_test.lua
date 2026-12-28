@@ -1,6 +1,6 @@
 local h = dofile("tests/helper.lua")
 local eq, test = h.eq, h.test
-local ns = h.load({ "Core/Farms.lua", "Core/Session.lua" })
+local ns = h.load({ "Core/Format.lua", "Core/Farms.lua", "Core/Session.lua" })
 local Farms, Session = ns.Farms, ns.Session
 
 -- Net is the price itself, so the worked numbers stay readable.
@@ -9,6 +9,7 @@ local function pricing(sell, vendor, demand)
   function P.demand(_, id) return (demand or {})[id] or math.huge end
   function P.sell(_, id) return sell[id] end
   function P.vendor(_, id) return (vendor or {})[id] end
+  function P.vendorFloor(_, id) return (vendor or {})[id] or 0 end
   function P.net(_, _, unit, qty) return unit * qty end
   function P.name(_, id) return "item " .. id end
   return P
@@ -64,8 +65,9 @@ test("unpriced or bound items are worth the vendor price", function()
   eq(play.gph, 4400)
 end)
 
-test("no known prices gives no play", function()
-  eq(Farms.estimate(pricing({}), farm, own(900, { [1] = 24 }), here), nil)
+test("a run with nothing priced is still shown, with what is missing", function()
+  local play = Farms.estimate(pricing({}), farm, own(900, { [1] = 24 }), here)
+  eq({ play.gain, play.split }, { 0, "Coins 0c, loot about 0c. 1 item without a price" })
 end)
 
 test("a session shorter than the trip gives no play", function()

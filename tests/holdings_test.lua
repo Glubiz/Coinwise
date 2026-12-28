@@ -47,6 +47,14 @@ local function inbox(m, mails)
   m.fire("MAIL_INBOX_UPDATE")
 end
 
+-- An empty inbox is believed only once it has stayed empty.
+local function emptied(m)
+  inbox(m, {})
+  local timers = m.timers
+  m.timers = {}
+  for _, timer in ipairs(timers) do timer[2]() end
+end
+
 local function returned(subject, id, count)
   return { subject = subject, daysLeft = 29.9, items = { { id, count } } }
 end
@@ -318,6 +326,7 @@ test("at most half your gold goes into unsold goods, over all items, and a begun
   eq(ns.App.pricing():fits(2, 1, 0, 0, true), true)
   put(4, { { 100, 50 } })
   ns.App.db.items[4].vendor, ns.App.db.vendorSeen[4] = 200, 200
+  ns.App.db.vendorSold[4] = { t = time(), claim = 200 }
   eq(ns.Deals.vendorFlip(ns.App.pricing(), 4).qty, 50)
 end)
 
@@ -424,14 +433,14 @@ test("a purchase with no answer counts as bought until it is known to have faile
   m.fire("PLAYER_MONEY")
   m.fire("COMMODITY_PURCHASE_SUCCEEDED")
   m.advance(61)
-  inbox(m, {})
+  emptied(m)
   eq({ invested(ns), rec(ns, 1).qty }, { 1000, 10 })
 
   ns, m = lost()
-  inbox(m, {})
+  emptied(m)
   eq(invested(ns), 1000, "too soon to tell")
   m.advance(61)
-  inbox(m, {})
+  emptied(m)
   eq({ invested(ns), rec(ns, 1).mail }, { 0, 0 })
 
   ns, m = lost()
@@ -445,8 +454,7 @@ test("a purchase with no answer counts as bought until it is known to have faile
   m2.money = money
   m2.fire("PLAYER_MONEY")
   m2.advance(61)
-  m2.inbox = {}
-  m2.fire("MAIL_INBOX_UPDATE")
+  emptied(m2)
   eq(invested(ns2), 1000, "a reload keeps it")
 end)
 
@@ -482,7 +490,7 @@ test("a later returned mail is not taken for an earlier one", function()
   inbox(m, expired(10))
   eq(rec(ns, 1).expired, 20, "the same daysLeft a day later")
   -- Collected, and another like it within three minutes.
-  inbox(m, {})
+  emptied(m)
   post(m, 1, 10)
   m.advance(60)
   inbox(m, { { subject = "Auction expired: Herb", daysLeft = 29.9 + 30 / DAYS, items = { { 1, 10 } } } })
@@ -577,4 +585,65 @@ test("goods bought back from a vendor take their cost back", function()
   eq(invested(ns), 0)
   BuybackItem(1)
   eq({ rec(ns, 1).qty, rec(ns, 1).sold, invested(ns) }, { 10, 0, 1000 })
+end)
+
+test("only your own returned mails count as collected, and only from a loaded or lasting empty inbox", function()
+  local ns, m = boot()
+  local name, who = UnitName, "Tester"
+  UnitName = function(unit) if unit == "player" then return who end return name(unit) end
+  local mail = { returned("Auction expired: Herb", 1, 10) }
+  ns.App.db.items[1] = { name = "Herb" }
+  post(m, 1, 10)
+  inbox(m, mail)
+  who = "Alt"
+  inbox(m, { { subject = "hello", daysLeft = 20 } })
+  who = "Tester"
+  m.advance(DAYS)
+  mail[1].daysLeft = mail[1].daysLeft - 1
+  inbox(m, mail)
+  eq(rec(ns, 1).expired, 10, "after the alt")
+  -- Empty before the list arrives, and closed before it could.
+  inbox(m, {})
+  m.fire("MAIL_CLOSED")
+  local timers = m.timers
+  m.timers = {}
+  for _, timer in ipairs(timers) do timer[2]() end
+  inbox(m, mail)
+  eq(rec(ns, 1).expired, 10, "not loaded yet")
+  -- Really emptied: the next one like it is new.
+  emptied(m)
+  post(m, 1, 10)
+  mail[1].daysLeft = mail[1].daysLeft + 60 / DAYS
+  inbox(m, mail)
+  eq(rec(ns, 1).expired, 20)
+  UnitName = name
+end)
+
+test("a failed post is not taken for the next one", function()
+  local ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 20, 2000)
+  ns.Events.fire("BUY_DONE", 2, 5, 500)
+  bags(m, { [1] = 20, [2] = 5 })
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 1, 20, 100)
+  m.advance(600)
+  post(m, 2, 5)
+  eq({ rec(ns, 1).listed or 0, rec(ns, 2).listed }, { 0, 5 }, "old")
+  -- Failed a moment ago: the goods that left say which was posted.
+  ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 20, 2000)
+  ns.Events.fire("BUY_DONE", 2, 5, 500)
+  bags(m, { [1] = 20, [2] = 5 })
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 1, 20, 100)
+  C_AuctionHouse.PostCommodity({ itemID = 2 }, 1, 5, 100)
+  m.bags[2] = 0
+  m.fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  eq({ rec(ns, 1).listed or 0, rec(ns, 2).listed }, { 0, 5 }, "recent")
+  -- A retry of the same item counts once.
+  ns, m = boot()
+  ns.Events.fire("BUY_DONE", 1, 20, 2000)
+  bags(m, { [1] = 20 })
+  C_AuctionHouse.PostCommodity({ itemID = 1 }, 1, 8, 100)
+  m.advance(30)
+  post(m, 1, 8)
+  eq(rec(ns, 1).listed, 8, "retry")
 end)

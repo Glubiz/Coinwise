@@ -165,7 +165,8 @@ local function trend(series)
 end
 
 -- proven is P:proven(itemID): a thin market gets no verdict to act on.
-function Patterns.analyse(series, day, proven)
+function Patterns.analyse(series, day, proven, moved)
+  if moved then return result("learning", "Learning", 0, { reason = ns.Deals.MOVED, moved = true }) end
   if proven == false then return result("learning", "Learning", 0, { reason = "Too few are listed to trust the price." }) end
   local usual = ns.History.usual(series)
   if not usual or usual.n < 3 then return result("learning", "Learning", 0) end

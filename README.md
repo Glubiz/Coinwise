@@ -24,9 +24,12 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 
 ## What it cannot do
 
-- It sees prices only when you scan.
-- The game's vendor prices are sometimes wrong, so until a vendor has paid you for an item, Coinwise only suggests
-  testing one.
+- It sees prices when you scan, and when **Check prices** asks for them. Buying needs prices checked in the last
+  10 minutes; the check is one extra click.
+- A price more than 30% from the last week's stops resale and timing advice for that item for 3 more scan days. A few
+  cheap units over normal ones are still a bargain: a fall counts when it reaches a quarter of what is normally listed.
+- The game's vendor prices are sometimes wrong, so Coinwise only suggests testing one until a vendor has paid you
+  for the item in the last 7 days, at the price the game still shows.
 - Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
   vendor price at most 1%.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
@@ -45,6 +48,8 @@ For now, Coinwise notes your last two dungeon runs on your computer, on its own,
 - It does not time your trading, so the log shows no gold per hour.
 - Every gain is an estimate. Prices move and auctions may not sell.
 - Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.
+- Loot is an estimate, shown apart from coins. Loot with no known price is only counted. Farm runs are saved as what
+  you looted, so older runs are valued by the same rules as new ones.
 
 ## What it learns
 

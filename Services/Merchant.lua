@@ -34,7 +34,11 @@ local function checkSales()
     local new = entry.count - (sold[key] and sold[key].count or 0)
     if new > 0 then
       ns.Events.fire("VENDOR_SOLD", entry.itemID, new * entry.qty, new * entry.price)
-      changed = learn(entry.itemID, entry.unit) or changed
+      learn(entry.itemID, entry.unit)
+      -- A real sale, dated, with the client's price at the time.
+      local item = ns.Items.get(entry.itemID)
+      ns.App.db.vendorSold[entry.itemID] = { t = time(), claim = item and item.vendor }
+      changed = true
       attempts[entry.itemID] = nil
     end
   end

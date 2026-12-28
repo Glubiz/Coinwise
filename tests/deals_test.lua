@@ -226,7 +226,7 @@ end)
 
 local function withMoney(w, money, owned)
   return w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money, owned = owned,
-    vendorSeen = w.db.vendorSeen })
+    vendorSeen = w.db.vendorSeen, vendorSold = w.db.vendorSold })
 end
 
 test("1910g of listings a few copper under the vendor price is no play", function()
@@ -341,7 +341,7 @@ test("the test play says it is one", function()
   eq(p.sure, "Not proven. Try one before you buy more.")
   eq(p.sum[1].label, "Listed vendor price 2s, not proven")
   eq(p.reason:find("wrong for some items", 1, true) ~= nil, true)
-  w.db.vendorSeen[9] = 200
+  w.db.vendorSeen[9], w.db.vendorSold[9] = 200, { t = h.NOW, claim = w.items[9].vendor }
   p = w.ns.Deals.vendorFlip(w.P, 9)
   eq({ p.qty, p.test }, { 3000, nil })
   w.db.vendorSeen[9] = 0
@@ -377,7 +377,7 @@ local RISKY = "Limited to 10% of your gold until you have sold this yourself."
 
 local function carrying(w, money, extra)
   local context = { market = w.market, items = w.items, day = h.DAY, now = h.NOW, money = money,
-    vendorSeen = w.db.vendorSeen }
+    vendorSeen = w.db.vendorSeen, vendorSold = w.db.vendorSold }
   for key, value in pairs(extra or {}) do context[key] = value end
   return w.ns.Pricing.new(context)
 end
@@ -480,7 +480,7 @@ test("a test of an unproven vendor price costs at most 1% of your gold", functio
   eq(w.ns.Deals.vendorFlip(carrying(w, 10000 * GOLD), 1).qty, 1)
   eq((w.ns.Deals.craftVendor(carrying(w, 9999 * GOLD), r)), nil)
   eq(w.ns.Deals.craftVendor(carrying(w, 10000 * GOLD), r).qty, 1)
-  w.db.vendorSeen[1] = 200 * GOLD
+  w.db.vendorSeen[1], w.db.vendorSold[1] = 200 * GOLD, { t = h.NOW, claim = w.items[1].vendor }
   eq(w.ns.Deals.vendorFlip(carrying(w, 500 * GOLD), 1).qty, 5, "a proven price is exempt")
 end)
 
@@ -525,7 +525,7 @@ test("a paid price never beats a lower claim, and shared IDs stay at one unit", 
   local w = h.world()
   w.put(1, { vendor = 500, proven = true, tiers = { { 100, 5 } } })
   w.items[1].vendor = 200
-  eq({ w.P:vendor(1), w.P:vendorFloor(1) }, { 200, 200 })
+  eq({ w.P:vendor(1), w.P:vendorFloor(1) }, { 200, 0 }, "a changed price is unproven again")
   w.items[1].vendor = 900
   eq(w.P:vendor(1), 500)
   w.put(2, { vendor = 500, proven = true, stack = 1, tiers = { { 100, 5 } } })

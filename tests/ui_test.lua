@@ -310,9 +310,10 @@ local function fill(ns, m)
   local function put(id, name, tiers, past, vendor)
     db.items[id] = { name = name, vendor = vendor or 100, stack = 20, bind = 0, commodity = true }
     db.vendorSeen[id] = vendor or 100
+    db.vendorSold[id] = { t = m.now, claim = db.items[id].vendor }
     local qty = 0
     for _, tier in ipairs(tiers) do qty = qty + tier[2] end
-    market.latest[id] = { t = m.now, qty = qty, tiers = tiers }
+    market.latest[id] = { t = m.now, checked = m.now, qty = qty, tiers = tiers }
     for i, low in pairs(past) do ns.History.record(market.history, id, today - i + 1, low, qty) end
   end
   local function flat(price, days, now)
@@ -422,7 +423,8 @@ test("page totals only add up what the carried gold pays for together", function
   for id = 1, 2 do
     ns.App.db.items[id] = { name = "Thing " .. id, vendor = 200, stack = 20, bind = 0, commodity = true }
     ns.App.db.vendorSeen[id] = 200
-    market.latest[id] = { t = m.now, qty = 10, tiers = { { 100, 10 } } }
+    ns.App.db.vendorSold[id] = { t = m.now, claim = ns.App.db.items[id].vendor }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 10, tiers = { { 100, 10 } } }
   end
   market.lastScan = m.now
   m.money = 1500
@@ -440,7 +442,8 @@ local function vendorDeal(ns, m, money)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[1] = { name = "Thing", vendor = 200, stack = 20, bind = 0, commodity = true }
   ns.App.db.vendorSeen[1] = 200
-  market.latest[1] = { t = m.now, qty = 50, tiers = { { 100, 50 } } }
+  ns.App.db.vendorSold[1] = { t = m.now, claim = ns.App.db.items[1].vendor }
+  market.latest[1] = { t = m.now, checked = m.now, qty = 50, tiers = { { 100, 50 } } }
   market.lastScan = m.now
   m.money = money
   open(ns, m)
@@ -536,8 +539,9 @@ local function sharedStock(ns, m, held)
   for id = 1, 5 do
     ns.App.db.items[id] = { name = "Thing " .. id, vendor = id > 3 and 20000 or 1, stack = 20, bind = 0, commodity = true }
     ns.App.db.vendorSeen[id] = id > 3 and 20000 or nil
+    ns.App.db.vendorSold[id] = id > 3 and { t = m.now, claim = 20000 } or nil
   end
-  for id = 2, 3 do market.latest[id] = { t = m.now, qty = 10, tiers = { { 500, 10 } } } end
+  for id = 2, 3 do market.latest[id] = { t = m.now, checked = m.now, qty = 10, tiers = { { 500, 10 } } } end
   for id = 4, 5 do
     char.recipes[id] = { id = id, name = "R", profession = "Alchemy", itemID = id, min = 1, max = 1,
       reagents = { { 1, 10 }, { id - 2, 10 } } }
@@ -605,7 +609,7 @@ test("shopping instructions and used price steps are never cut off", function()
   for _, id in ipairs({ 3857, 2320, 2321 }) do db.items[id] = { name = LONG .. " " .. id, vendor = 1, stack = 20 } end
   local tiers = {}
   for i = 1, 9 do tiers[i] = { 1000000 + i, 1 } end
-  market.latest[2] = { t = m.now, qty = 9, tiers = tiers }
+  market.latest[2] = { t = m.now, checked = m.now, qty = 9, tiers = tiers }
   m.bags[2] = 1
   ns.App.char().recipes = { [100] = { id = 100, name = "P", profession = "Alchemy", itemID = 1, min = 1, max = 1,
     reagents = { { 2, 9 }, { 3857, 4 }, { 2320, 3 }, { 2321, 2 } } } }
@@ -641,7 +645,7 @@ test("the limit on unsold goods is named where you buy, and the cut of the marke
   local ns, m = boot()
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[1] = { name = "Thing", vendor = 1, stack = 20, bind = 0, commodity = true }
-  market.latest[1] = { t = m.now, qty = 3000, tiers = { { 10000, 10 }, { 20000, 10 }, { 200000, 2980 } } }
+  market.latest[1] = { t = m.now, checked = m.now, qty = 3000, tiers = { { 10000, 10 }, { 20000, 10 }, { 200000, 2980 } } }
   for ago = 0, 5 do ns.History.record(market.history, 1, ns.App.day() - ago, 200000, 3000) end
   market.lastScan = m.now
   m.money = 1000000
@@ -957,7 +961,7 @@ test("no pattern is claimed while learning", function()
   local ns, m = boot()
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[5] = { name = "New Thing", vendor = 1, stack = 20, commodity = true }
-  market.latest[5] = { t = m.now, qty = 40, tiers = { { 500, 40 } } }
+  market.latest[5] = { t = m.now, checked = m.now, qty = 40, tiers = { { 500, 40 } } }
   for i = 0, 1 do ns.History.record(market.history, 5, ns.App.day() - i, 500, 40) end
   market.lastScan = m.now
   open(ns, m)
@@ -969,7 +973,9 @@ end)
 test("scanning, failure, old prices and a closed auction house are explained", function()
   local ns, m = boot()
   fill(ns, m)
-  ns.DB.market(ns.App.db, ns.App.marketKey()).lastScan = m.now - 7200
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 7200
+  for _, latest in pairs(market.latest) do latest.checked = nil end
   open(ns, m)
   has(panel(), "scan again")
   has(auction(), "These prices are old.")
@@ -1427,7 +1433,7 @@ test("late item names redraw at most once a second, and only for names on screen
   local ns, m = boot()
   fill(ns, m)
   ns.App.char().recipes[100].reagents = { { 999, 1 }, { 2, 1 } }
-  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[999] = { t = m.now, qty = 100, tiers = { { 100, 100 } } }
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest[999] = { t = m.now, checked = m.now, qty = 100, tiers = { { 100, 100 } } }
   open(ns, m)
   local draws = 0
   ns.App.plays = (function(plays)
@@ -1533,7 +1539,7 @@ test("a thin market gets no verdict and says why", function()
   local ns, m = boot()
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[9] = { name = "Lonely Gem", vendor = 1, stack = 20, commodity = true }
-  market.latest[9] = { t = m.now, qty = 1, tiers = { { 500, 1 } } }
+  market.latest[9] = { t = m.now, checked = m.now, qty = 1, tiers = { { 500, 1 } } }
   for i = 0, 9 do ns.History.record(market.history, 9, ns.App.day() - i, i == 0 and 500 or 1000, 1) end
   ns.App.db.reminders[9] = { below = 1 }
   market.lastScan = m.now
@@ -1810,7 +1816,7 @@ for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[na
 local function bigDeal(ns, m, money, tiers)
   local market = ns.DB.market(ns.App.db, ns.App.marketKey())
   ns.App.db.items[1] = { name = LONG, vendor = 100, stack = 20, bind = 0, commodity = true }
-  market.latest[1] = { t = m.now, qty = 3010, tiers = tiers or { { 10000, 10 }, { 200000, 3000 } } }
+  market.latest[1] = { t = m.now, checked = m.now, qty = 3010, tiers = tiers or { { 10000, 10 }, { 200000, 3000 } } }
   for ago = 0, 6 do ns.History.record(market.history, 1, ns.App.day() - ago, 200000, 3010) end
   market.sales[1] = { { t = m.now, count = 400, gross = 0 } }
   market.lastScan = m.now
@@ -2003,4 +2009,169 @@ test("a craft started on the panel is logged as a plan, also when its materials 
   click(panel(), "Craft")
   local plans = ns.App.char().profit.plans
   eq({ #plans, plans[1].parts.craft }, { 1, true })
+end)
+
+-- A flip-free vendor deal whose price has not been checked on its own.
+local function unchecked(ns, m)
+  local market = vendorDeal(ns, m, 1000)
+  market.latest[1].checked = nil
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  return market
+end
+
+-- The answer to the search the check sends, at `unit` copper each.
+local function answer(m, unit)
+  m.update(1.1)
+  eq(m.calls[#m.calls], { "SendSearchQuery", 1 })
+  m.search = { { unitPrice = unit, quantity = 50, numOwnerItems = 0 } }
+  m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 1)
+  m.wait()
+end
+
+test("buying takes one click to check, then the usual two", function()
+  local ns, m = boot()
+  unchecked(ns, m)
+  eq(button(auction(), "Buy %d+ for"), nil)
+  click(auction(), "Check prices")
+  m.wait()
+  has(auction(), "Checking 1 of 1")
+  eq(m.count("StartCommoditiesPurchase"), 0)
+  answer(m, 100)
+  eq(m.count("StartCommoditiesPurchase"), 0)
+  click(auction(), "Buy 10 for")
+  m.fire("COMMODITY_PRICE_UPDATED", 100, 1000)
+  m.wait()
+  click(auction(), "Confirm ")
+  eq(m.calls[#m.calls], { "ConfirmCommoditiesPurchase", 1, 10 })
+end)
+
+test("prices older than 10 minutes are checked again, also when the button still says Buy", function()
+  local ns, m = boot()
+  local market = vendorDeal(ns, m, 1000)
+  market.latest[1].checked = m.now - 600
+  click(auction(), "Buy 10 for")
+  eq(m.count("StartCommoditiesPurchase"), 1)
+  m.wait()
+  click(auction(), "Cancel")
+  m.wait()
+  m.advance(1)
+  click(auction(), "Buy 10 for")
+  eq(m.count("StartCommoditiesPurchase"), 1)
+  m.wait()
+  has(auction(), "Checking 1 of 1")
+end)
+
+test("a plan that no longer pays at the checked price says why", function()
+  local ns, m = boot()
+  unchecked(ns, m)
+  click(auction(), "Check prices")
+  answer(m, 500)
+  has(auction(), "Thing: At the new prices this no longer pays within your limits. Nothing was bought.")
+  eq(button(auction(), "Buy %d+ for"), nil)
+  eq(m.count("StartCommoditiesPurchase"), 0)
+end)
+
+test("a check that fails or is cancelled allows no purchase", function()
+  local ns, m = boot()
+  unchecked(ns, m)
+  click(auction(), "Check prices")
+  m.update(1.1)
+  m.update(16)
+  m.wait()
+  has(auction(), "did not send all the prices")
+  click(auction(), "Check prices")
+  m.wait()
+  click(auction(), "Cancel")
+  m.wait()
+  has(auction(), "Cancelled. Nothing was bought.")
+  assert(button(auction(), "Check prices"))
+  eq(m.count("StartCommoditiesPurchase"), 0)
+end)
+
+test("closing the auction house during a check starts again from Check prices", function()
+  local ns, m = boot()
+  unchecked(ns, m)
+  click(auction(), "Check prices")
+  m.fire("AUCTION_HOUSE_CLOSED")
+  m.openAH()
+  assert(button(auction(), "Check prices"))
+  eq(m.count("StartCommoditiesPurchase"), 0)
+end)
+
+test("the tracker splits coins from loot on one line and counts what has no price", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.Panel.toggle()
+  click(panel(), "Farming")
+  m.wait()
+  has(panel(), "loot about")
+  click(panel(), "Start")
+  local bar = named("CoinwiseTracker")
+  ns.LootTracker.session:money(40000)
+  ns.LootTracker.session:loot(4040, 2)
+  m.wait(60)
+  has(bar, "Coins 4g, loot about 0c")
+  has(bar, "1 item without a price")
+  eq(bar.h, 80)
+  layout(bar, "split")
+end)
+
+test("an old full scan is no warning for a plan whose prices were just checked", function()
+  local ns, m = boot()
+  local market = unchecked(ns, m)
+  market.lastScan = m.now - 7200
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(auction(), "These prices are old. Scan again before you buy.")
+  click(auction(), "Check prices")
+  answer(m, 100)
+  assert(button(auction(), "Buy 10 for"))
+  eq(allText(auction()):find("These prices are old", 1, true), nil)
+end)
+
+test("Sell says an old price may be out of date before it says to list, until the item is looked up", function()
+  local ns, m = boot()
+  trade(ns, m)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 7200
+  for _, latest in pairs(market.latest) do latest.t = m.now - 7200 end
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  local WARNING = "This price may be out of date. Scan again before you list."
+  local listing = 0
+  for _, row in ipairs(rows(auction())) do
+    row.scripts.OnClick(row)
+    m.wait()
+    layout(auction(), "old " .. row.item.itemID)
+    if row.item.verdict == "list" or row.item.verdict == "lower" then
+      listing = listing + 1
+      local text = allText(auction())
+      local warned = assert(text:find(WARNING, 1, true), text)
+      assert(warned < text:find(plain(ns.Theme.coins(row.item.headline)), warned, true), "the warning comes first")
+      assert(text:find("Old price", 1, true))
+      market.latest[row.item.itemID].t = time()
+      ns.Events.fire("LIVE_PRICE", row.item.itemID)
+      m.wait()
+      eq(allText(auction()):find(WARNING, 1, true), nil)
+    end
+  end
+  assert(listing >= 2, "both kinds of listing were shown")
+end)
+
+test("Sell asks for one sale when the proof of a vendor price has run out", function()
+  local ns, m = boot()
+  trade(ns, m)
+  ns.App.db.vendorSold[7].t = m.now - 9 * 86400
+  open(ns, m)
+  click(auction(), "Sell")
+  m.wait()
+  for _, row in ipairs(rows(auction())) do
+    if row.item.itemID == 7 then row.scripts.OnClick(row) end
+  end
+  m.wait()
+  has(auction(), "Sell 1 to a vendor first")
+  has(auction(), "You last sold this to a vendor 9 days ago. Sell one again first.")
+  layout(auction(), "expired proof")
 end)

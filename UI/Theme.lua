@@ -14,7 +14,6 @@ local STYLES = {
   tab = { "card", "card", "text" }, selected = { "card", "card", "accent" },
 }
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
-local STALE_SECONDS = 3600
 local NAME_SECONDS = 1
 local scanWidgets = {}
 -- Items drawn without a name or quality, so that only their arrival redraws.
@@ -402,7 +401,7 @@ function Theme.age()
   if not market.lastScan then return "No scan yet", "secondary" end
   local old = time() - market.lastScan
   local ago = ns.Format.ago(old)
-  if old > STALE_SECONDS then return ago:gsub(" ago$", " old") .. ", scan again", "warn" end
+  if old > ns.Seller.OLD_SECONDS then return ago:gsub(" ago$", " old") .. ", scan again", "warn" end
   return "Scanned " .. ago, "secondary"
 end
 

@@ -10,7 +10,7 @@ local BIG_PERCENT = 25
 
 local list, request, wanted
 local w = { tiers = {}, skips = {} }
--- The purchase in progress: stage is nil, "waiting", "quoted", "confirming" or "done"; item is the list entry it
+-- The purchase in progress: stage is nil, "checking", "waiting", "quoted", "confirming" or "done"; item is the list entry it
 -- was started from and money the gold it was planned with.
 local buying = {}
 -- Purchases whose outcome is unknown: itemID to {text=, seen=}. Outlives the window.
@@ -20,6 +20,7 @@ local unknown = {}
 local function reset()
   if buying.stage == "confirming" then return end
   if buying.stage == "waiting" or buying.stage == "quoted" then ns.Buyer.cancel() end
+  if buying.stage == "checking" then ns.Scanner.cancelCheck() end
   buying = {}
 end
 
@@ -33,7 +34,7 @@ end
 
 local function percentBelow(P, itemID)
   local usual, low = P:usual(itemID), P:low(itemID)
-  if not low or not usual or usual.n < 5 or low >= usual.mid then return nil end
+  if not low or not usual or usual.n < 5 or low >= usual.mid or P:moved(itemID) then return nil end
   return math.floor((1 - low / usual.mid) * 100 + 0.5) .. "% cheaper than usual"
 end
 
@@ -88,6 +89,13 @@ local function clickMain()
     unknown[itemID].seen = true
   elseif not buying.stage then
     w.message = nil
+    local stale = ns.Deals.stale(ns.App.pricing(), item.play)
+    if stale[1] then
+      buying = { key = item.key, stage = "checking", item = item, progress = "Checking prices..." }
+      local ok, text = ns.Scanner.check(stale)
+      if not ok then buying, w.message = {}, text end
+      return request()
+    end
     for id, entry in pairs(unknown) do
       if entry.seen then unknown[id] = nil end
     end
@@ -102,7 +110,7 @@ local function clickMain()
 end
 
 local function clickSecond()
-  if buying.stage == "quoted" or buying.stage == "waiting" then
+  if buying.stage == "quoted" or buying.stage == "waiting" or buying.stage == "checking" then
     reset()
     w.message = "Cancelled. Nothing was bought."
     return request()
@@ -242,6 +250,7 @@ end
 
 -- Keeps the purchase in progress on screen as it was started, or cancels it when it no longer holds.
 local function keepPurchase(P, items)
+  if buying.stage == "checking" and not find(items, buying.key) then items[#items + 1] = buying.item end
   if buying.stage ~= "waiting" and buying.stage ~= "quoted" then return end
   local short = buying.stage == "quoted" and buying.total > P:cash()
   if short or not stillPlanned(P, items) then
@@ -321,13 +330,17 @@ local function drawButtons(item)
     label, active = "Buying...", false
   elseif stage == "done" then
     label, active = "Bought", false
+  elseif stage == "checking" then
+    label, active = buying.progress, false
   elseif unknown[itemID] and not unknown[itemID].seen then
     label = "I checked my mail"
+  elseif #ns.Deals.stale(ns.App.pricing(), item.play) > 0 then
+    label = "Check prices"
   end
   if not open then label, active = "Open the auction house to buy", false end
   w.main:SetLabel(label)
   w.main:SetActive(active)
-  w.second:SetLabel((stage == "waiting" or stage == "quoted") and "Cancel" or "Next item")
+  w.second:SetLabel((stage == "checking" or stage == "waiting" or stage == "quoted") and "Cancel" or "Next item")
   w.second:SetActive(stage ~= "confirming")
 end
 
@@ -442,6 +455,12 @@ local function drawBuy()
   local result = ns.App.plays()
   local items, spend, make, counted = buyItems(P, result)
   keepPurchase(P, items)
+  if w.checked then
+    if not find(items, w.checked.key) then
+      w.message = w.checked.name .. ": " .. Theme.coins(ns.Deals.gone(P, w.checked.play)) .. " Nothing was bought."
+    end
+    w.checked = nil
+  end
   if wanted then
     for i, item in ipairs(items) do
       if item.key == wanted then list.selected, list.offset = wanted, i - 1 end
@@ -474,7 +493,8 @@ local function drawBuy()
   if current then
     local note = w.message
     local _, color = Theme.age()
-    if not note and color == "warn" then note = "These prices are old. Scan again before you buy." end
+    -- Prices just checked are newer than any scan.
+    if not note and color == "warn" and ns.Deals.stale(P, current.play)[1] then note = "These prices are old. Scan again before you buy." end
     w.status:SetShown(note ~= nil or mail == nil)
     w.status:SetText(note or "You confirm the total before paying.")
     Theme.color(w.status, not note and "secondary" or buying.stage == "done" and "text" or "warn")
@@ -491,6 +511,24 @@ local function drawBuy()
   end
   w.none:SetText(text)
 end
+
+ns.Events.listen("CHECK_PROGRESS", function(i, n)
+  if buying.stage ~= "checking" then return end
+  buying.progress = "Checking " .. i .. " of " .. n
+  request()
+end)
+
+ns.Events.listen("CHECK_DONE", function()
+  if buying.stage ~= "checking" then return end
+  w.checked, buying = buying.item, {}
+  request()
+end)
+
+ns.Events.listen("CHECK_FAILED", function(text)
+  if buying.stage ~= "checking" then return end
+  w.message, buying = text, {}
+  request()
+end)
 
 local function quoteFor(itemID)
   return buying.itemID == itemID and (buying.stage == "waiting" or buying.stage == "quoted")
@@ -536,7 +574,7 @@ ns.AuctionView.addTab({
   draw = drawBuy,
   leave = function()
     reset()
-    w.message = nil
+    w.message, w.checked = nil, nil
   end,
   opened = function()
     if w.current then ns.Scanner.live(w.current.buy.itemID) end

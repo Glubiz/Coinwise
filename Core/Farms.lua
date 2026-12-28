@@ -10,9 +10,9 @@ local SAME_ZONE_TRAVEL, OTHER_ZONE_TRAVEL = 300, 720
 local GATHERING = { herb = "Herbalism", mine = "Mining" }
 local VERB = { mob = "Farm", herb = "Gather", mine = "Mine" }
 
--- Expected copper for one unit: the auction, but never less than the vendor pays.
+-- Expected copper for one unit: the auction, but never less than a vendor is known to pay. 0 when unknown.
 function Farms.value(P, itemID)
-  local vendor = P:vendor(itemID) or 0
+  local vendor = P:vendorFloor(itemID)
   local price = P:sell(itemID)
   if not price then return vendor end
   return math.max(vendor, P:net(itemID, price, 1))
@@ -32,21 +32,23 @@ function Farms.estimate(P, farm, own, ctx)
   -- Measured loot is scaled to the farming left after the trip.
   local scale = farming / own.seconds
   local coin = own.money * scale
-  local drops, rare, total = {}, {}, coin
+  local drops, rare, total, unpriced = {}, {}, coin, 0
   for itemID, n in pairs(own.loot) do
     local value = Farms.value(P, itemID)
     if value > RARE_VALUE and n < RARE_SEEN then
       rare[#rare + 1] = { itemID = itemID, seen = n, value = value }
-    elseif value > 0 then
+    elseif value == 0 then
+      unpriced = unpriced + 1
+    else
       local units = n * scale
       local sold = math.min(units, P:demand(itemID))
-      local copper = sold * value + (units - sold) * (P:vendor(itemID) or 0)
+      local copper = sold * value + (units - sold) * P:vendorFloor(itemID)
       drops[#drops + 1] = { itemID = itemID, units = units, copper = copper }
       total = total + copper
     end
   end
   local gain = math.floor(total)
-  if gain <= 0 then return nil end
+  if gain <= 0 and unpriced == 0 then return nil end
 
   table.sort(drops, function(a, b)
     if a.copper ~= b.copper then return a.copper > b.copper end
@@ -72,6 +74,9 @@ function Farms.estimate(P, farm, own, ctx)
   local gph = math.floor(gain * 3600 / seconds)
   local confidence, spread, lead = "some", 0.3, "Less sure."
   if own.runs >= 3 then confidence, spread, lead = "own", 0.15, "Fairly sure." end
+  local coins = math.floor(coin * 3600 / seconds)
+  local split = ns.Format.split(coins, math.max(0, gph - coins))
+  if unpriced > 0 then split = split .. ". " .. ns.Format.unpriced(unpriced) end
   local reason = ("Measured over %d min of your own farming, plus %d min of travel."):format(own.seconds / 60, travel / 60)
   if top then reason = reason .. " Most of the value is " .. P:name(top.itemID) .. "." end
 
@@ -79,7 +84,7 @@ function Farms.estimate(P, farm, own, ctx)
     reason = reason, itemID = top and top.itemID, qty = top and math.floor(top.units), gain = gain, seconds = seconds,
     gph = gph, low = math.floor(gph * (1 - spread) + 0.5), high = math.floor(gph * (1 + spread) + 0.5), confidence = confidence,
     sure = lead .. " Based on " .. own.runs .. (own.runs == 1 and " run" or " runs") .. " of your own here.",
-    town = false, farm = farm, buys = {}, sum = sum, rare = rare }
+    town = false, farm = farm, buys = {}, sum = sum, rare = rare, split = split }
 end
 
 local function reachable(farm, ctx)
@@ -106,7 +111,8 @@ function Farms.untried(P, farms, own, ctx)
   for _, farm in ipairs(Farms.candidates(farms, ctx)) do
     if not measured(own[farm.key]) then
       local value = 0
-      for _, itemID in ipairs(farm.drops) do value = value + Farms.value(P, itemID) end
+      -- Only orders the list, so a listed vendor price that nobody has paid may still help here.
+      for _, itemID in ipairs(farm.drops) do value = value + math.max(Farms.value(P, itemID), P:vendor(itemID) or 0) end
       found[#found + 1] = { farm = farm, value = value }
     end
   end

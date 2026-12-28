@@ -88,6 +88,7 @@ local function install(m)
     GetNumCommoditySearchResults = function() return #m.search end,
     GetCommoditySearchResultInfo = function(_, i) return m.search[i] end,
     HasFullCommoditySearchResults = function() return m.fullSearch end,
+    RequestMoreCommoditySearchResults = function(id) call("RequestMoreCommoditySearchResults", id) end,
     StartCommoditiesPurchase = function(id, qty) call("StartCommoditiesPurchase", id, qty) end,
     ConfirmCommoditiesPurchase = function(id, qty) call("ConfirmCommoditiesPurchase", id, qty) end,
     CancelCommoditiesPurchase = function() call("CancelCommoditiesPurchase") end,

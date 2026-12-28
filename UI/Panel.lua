@@ -314,7 +314,8 @@ local function farming(P, result)
     local play = measured[i]
     if not play then break end
     farmRow(frame, play.farm, play.itemID, play.farm.name,
-      Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " .. play.sure)
+      Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " ..
+        Theme.coins(play.split) .. ". " .. play.sure)
   end
   if result.worthTrying[1] then
     flow.y = flow.y + 6
