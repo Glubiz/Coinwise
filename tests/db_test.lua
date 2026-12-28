@@ -6,10 +6,10 @@ local DB = ns.DB
 
 test("init fills defaults and keeps what is saved", function()
   local db = DB.init()
-  eq(db.settings, { mode = "town", minutes = 60 })
+  eq(db.settings, { mode = "town", minutes = 60, minimapAngle = 225 })
   eq({ db.version, db.customFarms, db.observed, db.merchants }, { 1, {}, {}, {} })
   local kept = DB.init({ settings = { minutes = 30 }, items = { [1] = {} } })
-  eq(kept.settings, { mode = "town", minutes = 30 })
+  eq(kept.settings, { mode = "town", minutes = 30, minimapAngle = 225 })
   eq(kept.items, { [1] = {} })
 end)
 

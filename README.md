@@ -16,7 +16,7 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 1. Open the auction house and press **Scan** (or type `/cw scan`). A scan can be made every 15 minutes.
 2. Open your profession windows once, so your recipes are read.
 3. Scan on a few different days. Price patterns need at least 3 to 5 days, weekly ones about 4 weeks.
-4. Type `/cw` or `/coinwise` to open the panel.
+4. Type `/cw` or `/coinwise`, or click the coin button by the minimap, to open the panel. Drag the button to move it.
 
 ## What it cannot do
 

@@ -2,7 +2,7 @@ std = "lua51"
 max_line_length = false
 ignore = { "21./_.*" }
 
-globals = { "CoinwiseDB", "SlashCmdList", "SLASH_COINWISE1", "SLASH_COINWISE2", "StaticPopupDialogs" }
+globals = { "CoinwiseDB", "SlashCmdList", "SLASH_COINWISE1", "SLASH_COINWISE2", "Coinwise_OnAddonCompartmentClick", "StaticPopupDialogs" }
 
 read_globals = {
   "AuctionHouseFrame", "C_AuctionHouse", "C_Item", "C_Map", "C_MerchantFrame", "C_Spell", "C_TradeSkillUI",
@@ -12,7 +12,7 @@ read_globals = {
   "GetMerchantNumItems", "GetMoney", "GetNumLootItems", "GetProfessionInfo", "GetProfessions", "GetRealmName",
   "GetSubZoneText", "GetTime", "hooksecurefunc", "IsInInstance", "issecretvalue", "time", "UiMapPoint",
   "UIParent", "UnitFactionGroup", "UnitGUID", "UnitLevel", "UnitName", "C_Timer", "NumberFontNormal", "tinsert",
-  "UISpecialFrames",
+  "UISpecialFrames", "GameTooltip", "GetCursorPosition", "Minimap",
 }
 
 -- The test harness and the WoW mock define globals on purpose.

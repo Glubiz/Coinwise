@@ -1,11 +1,11 @@
 -- Drives the windows against a small frame mock. It proves wiring and width arithmetic, not looks.
 local h = dofile("tests/helper.lua")
-local eq, test = h.eq, h.test
+local eq, near, test = h.eq, h.near, h.test
 local Mock = dofile("tests/wowmock.lua")
 
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
-local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "TrackerBar" }
+local UI = { "Theme", "Panel", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "TrackerBar", "MinimapButton" }
 local CHAR = 0.5 -- average glyph width of a narrow font, in em
 
 local ANCHOR = {
@@ -62,9 +62,12 @@ function Region:CreateTexture() return region("Texture", self) end
 function Region:CreateFontString() return region("FontString", self) end
 function Region:CreateLine() return region("Line", self) end
 function Region:SetScale(scale) self.scale = scale end
+function Region:GetCenter() return self.cx, self.cy end
+function Region:GetEffectiveScale() return self.effectiveScale or 1 end
+function Region:SetTexture(texture) self.texture = texture end
 for _, name in ipairs({ "SetFrameStrata", "SetToplevel", "EnableMouse", "SetMovable", "SetClampedToScreen",
   "SetDontSavePosition", "RegisterForDrag", "StartMoving", "StopMovingOrSizing", "EnableMouseWheel",
-  "SetColorTexture", "SetTextColor", "SetJustifyH", "SetJustifyV", "SetThickness", "SetStartPoint",
+  "SetFrameLevel", "SetHighlightTexture", "SetTexCoord", "SetColorTexture", "SetTextColor", "SetJustifyH", "SetJustifyV", "SetThickness", "SetStartPoint",
   "SetEndPoint" }) do
   Region[name] = function() end
 end
@@ -182,7 +185,19 @@ local function boot(db)
   _G.NumberFontNormal = { GetFont = function() return "Fonts\\ARIALN.TTF" end }
   _G.C_Timer = { After = function(seconds, fn) timers[#timers + 1] = { m.clock + seconds, fn } end }
   _G.UISpecialFrames, _G.SlashCmdList, _G.tinsert = {}, {}, table.insert
+  _G.Minimap = region("Frame", UIParent)
+  Minimap.w, Minimap.h, Minimap.cx, Minimap.cy, Minimap.effectiveScale = 198, 198, 1000, 600, 0.5
+  _G.GetCursorPosition = function() return m.cursorX, m.cursorY end
+  local tip = { lines = {} }
+  function tip:SetOwner(owner) self.owner, self.lines = owner, {} end
+  function tip:SetText(text) self.lines = { text } end
+  function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+  function tip:Show() self.shown = true end
+  function tip:Hide() self.shown = false end
+  _G.GameTooltip = tip
   for _, file in ipairs(UI) do assert(loadfile("UI/" .. file .. ".lua"))("Coinwise", ns) end
+  -- The UI files register for login after the mock already fired it.
+  m.fire("PLAYER_LOGIN")
 
   -- Runs what is due after `seconds`.
   function m.wait(seconds)
@@ -920,6 +935,77 @@ test("a thin market gets no verdict and says why", function()
   eq(allText(auction()):find("Buy now", 1, true), nil)
   eq(allText(auction()):find("Sell yours", 1, true), nil)
   layout(auction(), "thin")
+end)
+
+local function minimapButton()
+  return assert(named("CoinwiseMinimapButton"), "no minimap button")
+end
+
+local function offset(b)
+  local point, to, relative, x, y = b:GetPoint()
+  eq({ point, relative }, { "CENTER", "CENTER" })
+  eq(to == Minimap, true, "anchored to the minimap")
+  return x, y
+end
+
+test("the minimap button opens and closes the panel", function()
+  local _, m = boot()
+  local b = minimapButton()
+  eq(b.parent == Minimap, true)
+  b.scripts.OnClick(b)
+  m.wait()
+  eq(panel():IsShown(), true)
+  b.scripts.OnClick(b)
+  eq(panel():IsShown(), false)
+end)
+
+test("the addon compartment entry named in the TOC toggles the panel", function()
+  boot()
+  local toc = assert(io.open("Coinwise.toc")):read("*a")
+  local name = assert(toc:match("## AddonCompartmentFunc: ([%w_]+)"), "no TOC entry")
+  _G[name]("Coinwise", "LeftButton")
+  eq(panel():IsShown(), true)
+  _G[name]("Coinwise", "LeftButton")
+  eq(panel():IsShown(), false)
+end)
+
+test("hovering the minimap button explains it", function()
+  boot()
+  local b = minimapButton()
+  b.scripts.OnEnter(b)
+  eq(GameTooltip.owner == b, true)
+  eq(GameTooltip.lines, { "Coinwise", "Click to open or close the panel.", "Drag to move this button." })
+  eq(GameTooltip.shown, true)
+  b.scripts.OnLeave(b)
+  eq(GameTooltip.shown, false)
+end)
+
+test("dragging moves the button round the minimap edge and survives a reload", function()
+  local ns, m = boot()
+  local b = minimapButton()
+  -- Straight above the centre, in screen pixels at the minimap's scale of 0.5.
+  m.cursorX, m.cursorY = 500, 400
+  b.scripts.OnDragStart(b)
+  b.scripts.OnUpdate(b)
+  b.scripts.OnDragStop(b)
+  eq(b.scripts.OnUpdate, nil, "stops following the cursor")
+  near(ns.App.db.settings.minimapAngle, 90)
+  local x, y = offset(b)
+  near(x, 0, 1e-9)
+  near(y, 104, 1e-9)
+
+  boot(CoinwiseDB)
+  x, y = offset(minimapButton())
+  near(x, 0, 1e-9)
+  near(y, 104, 1e-9)
+end)
+
+test("saved data from before the minimap button still gets one", function()
+  local ns = boot({ settings = { mode = "farm", minutes = 30 } })
+  eq(ns.App.db.settings.minimapAngle, 225)
+  local x, y = offset(minimapButton())
+  near(x, 104 * math.cos(math.rad(225)), 1e-9)
+  near(y, 104 * math.sin(math.rad(225)), 1e-9)
 end)
 
 for _, name in ipairs({ "print", "time", "CreateFrame" }) do _G[name] = saved[name] end

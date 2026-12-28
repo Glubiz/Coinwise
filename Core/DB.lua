@@ -18,7 +18,7 @@ function DB.init(saved)
     version = 1, markets = {}, items = {}, chars = {}, farms = {}, reminders = {}, settings = {},
     customFarms = {}, observed = {}, merchants = {},
   })
-  fill(db.settings, { mode = "town", minutes = 60 })
+  fill(db.settings, { mode = "town", minutes = 60, minimapAngle = 225 })
   return db
 end
 

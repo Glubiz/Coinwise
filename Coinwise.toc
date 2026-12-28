@@ -5,6 +5,7 @@
 ## Version: 1.0.0
 ## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## SavedVariables: CoinwiseDB
+## AddonCompartmentFunc: Coinwise_OnAddonCompartmentClick
 
 Core\Stats.lua
 Core\Format.lua
@@ -35,6 +36,7 @@ Services\App.lua
 
 UI\Theme.lua
 UI\Panel.lua
+UI\MinimapButton.lua
 UI\AuctionView.lua
 UI\BuyView.lua
 UI\PriceView.lua
