@@ -15,6 +15,8 @@ local posts = {}
 local merchantBuys = {}
 -- Reagents crafted away that the bag counts may not show yet.
 local used = {}
+-- The third auction length, 48 hours (as in retail, unverified in game).
+local LONGEST = 3
 local MERCHANT_SECONDS = 10
 local MONEY_SECONDS = 5
 -- The game removes goods and reports why in no fixed order, so a paid record waits before it shrinks.
@@ -92,12 +94,20 @@ local function lessons()
   return ns.DB.market(App.db, App.marketKey(true))
 end
 
+-- The deposit of one unit, or nil when the client does not tell.
+local function depositOf(ask, item, duration, qty)
+  if not ask then return nil end
+  local ok, total = pcall(ask, item, duration, qty)
+  return ok and total and total / qty or nil
+end
+
 function App.pricing()
   local key, all = App.marketKey(), App.char().holdings
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
     money = GetMoney(),
+    deposit = function(itemID, qty) return depositOf(C_AuctionHouse.CalculateCommodityDeposit, itemID, LONGEST, qty) end,
     vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
@@ -246,8 +256,18 @@ local function trim()
   return match() or gone
 end
 
+-- Carried, in the mail or listed anywhere.
+local function held(itemID)
+  local total = carried(itemID) + inMail(itemID)
+  for _, records in pairs(App.char().holdings) do
+    total = total + (records[itemID] and records[itemID].listed or 0)
+  end
+  return total
+end
+
 local function record(itemID, qty, total)
   trim()
+  if held(itemID) == 0 then ns.Ledger.forgetLost(App.char().profit, itemID) end
   ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
@@ -332,13 +352,17 @@ ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds, gross)
   ns.Ledger.compare(lessons(), itemID, unit, ns.Ledger.plannedUnit(log, itemID), time())
   local paid, cost = ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds, time())
   ns.Ledger.sale(log, App.day(), itemID, qty, paid, cost, proceeds, unit)
+  if held(itemID) == 0 then ns.Ledger.forgetLost(log, itemID) end
   forget()
 end)
 
 ns.Events.listen("AUCTION_RETURNED", function(itemID, qty, kind)
   ns.Holdings.returned(listedIn(itemID), itemID, qty, kind, carried(itemID), time())
-  ns.Ledger.returned(App.char().profit, App.day(), itemID, qty, time())
-  ns.Ledger.miss(lessons(), itemID, qty, time())
+  local log = App.char().profit
+  local lost, unknown = ns.Ledger.returned(log, App.day(), itemID, qty, time())
+  if unknown > 0 then lost = lost + App.pricing():deposit(itemID, unknown) end
+  ns.Ledger.lose(log, itemID, lost, held(itemID), kind == "cancelled" and qty or 0, time())
+  if kind == "expired" then ns.Ledger.miss(lessons(), itemID, qty, time()) end
   match()
   counts[itemID] = nil
   forget()
@@ -351,16 +375,10 @@ ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
 end)
 
 ns.Events.listen("VENDOR_RETURNED", function(itemID, qty)
-  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty)
+  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty, time())
   ns.Ledger.boughtBack(App.char().profit, itemID, qty, cost)
   forget()
 end)
-
--- The deposit of one unit, or nil when the client does not tell.
-local function depositOf(ask, item, duration, qty)
-  local total = ask and ask(item, duration, qty)
-  return total and total / qty or nil
-end
 
 local function dropFailedPosts()
   for i = #posts, 1, -1 do

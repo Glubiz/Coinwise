@@ -9,7 +9,8 @@ local OWN_SALES = 20
 -- One round of auctions coming back lowers the share counted on to this at most; from the second on, the real share.
 local FIRST_ROUND = 0.5
 local CHANCE = { own = 0.9, some = 0.75, guess = 0.6 }
-local DEPOSIT = 0.2
+-- Share of the vendor price a deposit takes: at least, and for 48 hours, where one post costs no less than 1s.
+local DEPOSIT, LONG_DEPOSIT, LEAST_DEPOSIT = 0.2, 0.6, 100
 -- What the auction house keeps of a sale: faction houses, and the neutral one.
 Pricing.CUT, Pricing.NEUTRAL_CUT = 0.05, 0.15
 -- Percent of your gold one item may have at risk until your own sales vouch for it, and for a vendor price test.
@@ -26,13 +27,14 @@ local MOVED, MOVED_DAYS, MOVED_WAIT, MOVED_DEPTH = 0.3, 7, 3, 0.25
 -- Bind on pickup and quest items (retail Enum.ItemBind values, unverified in game).
 local BOUND = { [1] = true, [4] = true }
 
+-- context.deposit(id, qty) is the game's own deposit for one unit over 48 hours, or nil.
 -- context.lessons is the market whose sales and returned auctions teach; without it, the one priced.
 function Pricing.new(context)
   return setmetatable({ market = context.market, items = context.items, day = context.day, now = context.now,
     stock = context.owned or {}, paid = context.paid or {}, money = context.money, seen = context.vendorSeen or {},
     proofs = context.vendorSold or {},
     invested = context.invested or ns.Holdings.invested({ context.paid or {} }), unpriced = context.unpriced or {}, cut = context.neutral and Pricing.NEUTRAL_CUT or Pricing.CUT, usuals = {},
-    lessons = context.lessons or context.market, learned = {} }, Pricing)
+    lessons = context.lessons or context.market, learned = {}, ask = context.deposit }, Pricing)
 end
 
 -- Copper carried; unlimited when the context does not say.
@@ -285,18 +287,24 @@ function Pricing:saleChance(id, plain)
   return math.min(chance, lesson.share)
 end
 
--- What listing `qty` is expected to cost up front; it comes back with a sale.
-function Pricing:deposit(id, qty)
-  local item = self.items[id]
-  -- The deposit is charged whether or not a vendor turns out to pay, so the claimed price still counts there.
-  local claimed = item and item.vendor or 0
-  return math.max(1, math.max(claimed, self:vendorFloor(id)) * qty * DEPOSIT)
+-- The deposit is charged whether or not a vendor turns out to pay, so the claimed price still counts.
+local function depositShare(P, id, qty, share)
+  local item = P.items[id]
+  return math.max(item and item.vendor or 0, P:vendorFloor(id)) * qty * share
 end
 
-function Pricing:net(id, unit, qty, plain)
+-- What listing `qty` for 48 hours costs up front; it comes back with a sale.
+function Pricing:deposit(id, qty)
+  local each = self.ask and self.ask(id, qty)
+  if each and each > 0 then return each * qty end
+  return math.max(LEAST_DEPOSIT, depositShare(self, id, qty, LONG_DEPOSIT))
+end
+
+-- Without `deposit`, one high enough that neither the total nor a further unit looks better than it is.
+function Pricing:net(id, unit, qty, plain, deposit)
   if qty <= 0 then return 0 end
   local chance = self:saleChance(id, plain)
-  local deposit = self:deposit(id, qty)
+  deposit = deposit or math.max(LEAST_DEPOSIT + depositShare(self, id, qty, DEPOSIT), self:deposit(id, qty))
   return math.floor(unit * qty * (1 - self.cut) * chance + (self:vendorFloor(id) * qty - deposit) * (1 - chance))
 end
 
@@ -352,7 +360,10 @@ function Pricing:saleValue(id, qty)
     if usual then unit = math.min(low or usual.mid, usual.mid) end
   end
   local value = vendor
-  if unit and not self:bound(id) then value = math.max(value, self:net(id, unit, qty, true)) end
+  if unit and not self:bound(id) then
+    -- A cost again, so the low deposit is the cautious one.
+    value = math.max(value, self:net(id, unit, qty, true, math.max(1, depositShare(self, id, qty, DEPOSIT))))
+  end
   local shop = ns.VendorGoods and ns.VendorGoods[id]
   if shop then value = math.min(value, shop * qty) end
   return math.max(value, qty)

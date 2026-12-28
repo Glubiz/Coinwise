@@ -1886,7 +1886,7 @@ end)
 -- Goods in every state, with a sale and a returned auction behind them.
 local function trade(ns, m)
   fill(ns, m)
-  C_AuctionHouse.CalculateCommodityDeposit = function(_, _, qty) return 700000 * qty end
+  C_AuctionHouse.CalculateCommodityDeposit = function(id, _, qty) return (id == 5 and 60 or 700000) * qty end
   local function mail(entry)
     m.inbox = { entry }
     m.fire("MAIL_INBOX_UPDATE")
@@ -1955,7 +1955,7 @@ test("Profit shows the plan against what happened, what was learned and what is 
   m.wait()
   layout(auction(), "Profit")
   for _, text in ipairs({ "Counting since ", "Coinwise expected", "You really made", "Difference", "5 sold, 10 came back in two tries",
-    "What Coinwise learned", "Cheap Thing: 10 came back unsold", "is still tied up in unsold goods." }) do
+    "What Coinwise learned", "Cheap Thing: 5 came back unsold", "is still tied up in unsold goods." }) do
     has(auction(), text)
   end
   eq(allText(auction()):lower():find("per hour", 1, true), nil, "trading is not timed")
@@ -2151,10 +2151,12 @@ test("Sell says an old price may be out of date before it says to list, until th
       local warned = assert(text:find(WARNING, 1, true), text)
       assert(warned < text:find(plain(ns.Theme.coins(row.item.headline)), warned, true), "the warning comes first")
       assert(text:find("Old price", 1, true))
+      eq(row.verdict.text, "Scan first")
       market.latest[row.item.itemID].t = time()
       ns.Events.fire("LIVE_PRICE", row.item.itemID)
       m.wait()
       eq(allText(auction()):find(WARNING, 1, true), nil)
+      eq(row.verdict.text, row.item.verdict == "list" and "List it" or "Lower price")
     end
   end
   assert(listing >= 2, "both kinds of listing were shown")

@@ -246,10 +246,13 @@ test("saved data stays bounded, and the total outlives the days", function()
   for _ = 1, 20 do ns.Ledger.vendored(log, today, 1, 1, 1, 1, 1) end
   eq({ #log.plans, #log.vendor }, { 100, 12 })
   log.plans[1].t = now - 61 * DAY
+  ns.Ledger.lose(log, 1, 10, 5, 5, now - 61 * DAY)
+  ns.Ledger.lose(log, 2, 10, 5, 5, now - 59 * DAY)
   local ns2 = boot(ns.App.db)
   local count = 0
   for _ in pairs(log.days) do count = count + 1 end
   eq({ count, #market.misses[1], #log.posts[2], next(market.cheap), #log.plans }, { 30, 31, 33, nil, 99 })
+  eq({ log.lost[1], log.lost[2].each }, { nil, 2 })
   eq(ns2.Ledger.realTotal(log), 61 * 5)
 end)
 
@@ -336,4 +339,134 @@ test("returned auctions still teach when the inbox was read empty first", functi
   inbox(m, {})
   inbox(m, { mail })
   eq({ #market.misses[1], market.misses[1][1].n }, { 1, 5 })
+end)
+
+test("only expired auctions teach, and a cancelled one is not called unsold", function()
+  local ns, m = boot(nil, 10)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey(true))
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  inbox(m, { back("Herb", 1, 5, "canceled") })
+  eq(market.misses, nil)
+  inbox(m, { back("Herb", 1, 5) })
+  eq(market.misses[1][1].n, 5)
+end)
+
+test("a post is recorded also when asking for its deposit fails", function()
+  local ns, m = boot()
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  C_AuctionHouse.CalculateCommodityDeposit = function() error("bad item") end
+  post(m, 1, 10, 200, 0)
+  eq({ ns.App.char().holdings[ns.App.marketKey()][1].listed, ns.App.char().profit.posts[1][1].deposit }, { 10, nil })
+end)
+
+test("lost deposits stay with the goods until none are left", function()
+  local ns, m = boot(nil, 10)
+  local log = ns.App.char().profit
+  buy(ns, m, 1, 10, 1000)
+  bags(m, { [1] = 10 })
+  post(m, 1, 5, 200, 10)
+  bags(m, { [1] = 5 })
+  inbox(m, { back("Herb", 1, 5) })
+  bags(m, { [1] = 10 })
+  eq({ ns.Ledger.lost(log, 1).each, ns.Ledger.lost(log, 1).lowered }, { 5, 0 })
+  -- One the addon never saw is counted at the deposit the game names.
+  ns.App.char().holdings[ns.App.marketKey()][1].listed = 5
+  bags(m, { [1] = 5 })
+  inbox(m, { back("Herb", 1, 5, "canceled") })
+  bags(m, { [1] = 10 })
+  eq({ ns.Ledger.lost(log, 1).each, ns.Ledger.lost(log, 1).lowered, ns.Ledger.lost(log, 1).again }, { 10, 1, 5 })
+  post(m, 1, 10, 200, 10)
+  bags(m, { [1] = 0 })
+  inbox(m, { soldMail("Herb", 9, 200) })
+  eq(ns.Ledger.lost(log, 1).each, 10)
+  inbox(m, { soldMail("Herb", 1, 200) })
+  eq(ns.Ledger.lost(log, 1).each, 0)
+end)
+
+-- 30 days with rivals `cut` cheaper every `every` days. The goods sell, `rate` a day, only while nobody asks less.
+-- With `follow` the player does what the Sell tab says each day; without, lists all at the first price, and
+-- again at that price when they come back. Answers deposits lost, what was made if the rest went at the last price, and the largest deposit.
+local function month(follow, qty, cut, every, unit, deposit, rate)
+  local ns, m = boot(nil, deposit)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local low, up, serial, spare = 20000, {}, 0, qty
+  local lost, made, most = 0, 0, 0
+  buy(ns, m, 1, qty, qty * unit)
+  bags(m, { [1] = qty })
+  local function advice()
+    m.advance(1)
+    for _, item in ipairs(ns.App.goods()) do if item.itemID == 1 then return item end end
+    return {}
+  end
+  local function list(n, price)
+    post(m, 1, n, price, deposit)
+    spare = spare - n
+    bags(m, { [1] = spare })
+    up[#up + 1], most = { n = n, price = price, day = m.now }, math.max(most, n * deposit)
+  end
+  local function back_(kind, n)
+    serial = serial + 1
+    local mail = back("Herb", 1, n, kind)
+    mail.daysLeft = 29.9 - serial / 1000
+    inbox(m, { mail })
+    spare, lost = spare + n, lost + n * deposit
+    bags(m, { [1] = spare })
+  end
+  for day = 1, 30 do
+    market.latest[1] = { t = time(), qty = 50, tiers = { { low, 50 } } }
+    ns.History.record(market.history, 1, ns.App.day(), low, 50)
+    local wanted = rate
+    for i = #up, 1, -1 do
+      local n = up[i].price <= low and math.min(wanted, up[i].n) or 0
+      if n > 0 then
+        wanted = 0
+        local mail = soldMail("Herb", n, up[i].price)
+        mail.daysLeft, serial = 28.9 - serial / 1000, serial + 1
+        inbox(m, { mail })
+        made, up[i].n = made + n * up[i].price * 0.95, up[i].n - n
+      end
+      if up[i].n > 0 and m.now - up[i].day >= 2 * DAY then back_("expired", up[i].n) up[i].n = 0 end
+      if up[i].n == 0 then table.remove(up, i) end
+    end
+    local item = advice()
+    if follow then
+      if item.verdict == "lower" then
+        local count, price = item.count, item.price
+        for i = #up, 1, -1 do back_("canceled", up[i].n) up[i] = nil end
+        item = advice()
+        eq({ item.verdict, item.price, item.count >= count }, { "list", price, true }, "the next advice agrees: " .. item.headline)
+      end
+      if item.verdict == "list" then list(item.count, item.price) end
+    elseif spare > 0 then
+      list(spare, 20000)
+    end
+    m.now = m.now + DAY
+    if day % every == 0 then low = math.floor(low * (1 - cut)) end
+  end
+  local left = spare
+  for _, auction in ipairs(up) do left = left + auction.n end
+  return lost, made - lost + left * low * 0.95, most
+end
+
+test("a month of following the Sell tab costs at most two deposits more than waiting", function()
+  local relisted = false
+  for _, cut in ipairs({ 0.01, 0.05, 0.1, 0.2 }) do
+    for _, unit in ipairs({ 10, 5000, 15000 }) do
+      for _, deposit in ipairs({ 10, 300, 1800 }) do
+        for run = 0, 7 do
+          local every, rate, qty = run % 4 + 1, run > 3 and 2 or 0, run % 2 == 0 and 10 or 1
+          local lost, made, most = month(true, qty, cut, every, unit, deposit, rate)
+          local lostWaiting, madeWaiting, whole = month(false, qty, cut, every, unit, deposit, rate)
+          local label = table.concat({ qty, cut, every, unit, deposit, rate, lost, lostWaiting, made, madeWaiting }, " ")
+          assert(lost <= lostWaiting + 2 * math.max(most, whole), "deposits: " .. label)
+          assert(made >= madeWaiting - 2 * math.max(most, whole), "gold: " .. label)
+          relisted = relisted or lost > 0
+          if os.getenv("SHOW") then print(label) end
+        end
+      end
+    end
+  end
+  eq(relisted, true)
 end)

@@ -13,10 +13,11 @@ local function goods(spec, held, opts)
   for _, post in ipairs(opts.posts or {}) do
     w.ns.Ledger.post(log, 1, "test", post[1], post[2], post[3], h.NOW - (post[4] or 60))
   end
+  if opts.lost then log.lost = { [1] = opts.lost } end
   if opts.setup then opts.setup(w) end
   local P = w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW,
     vendorSeen = w.db.vendorSeen, vendorSold = w.db.vendorSold, neutral = opts.neutral,
-    unpriced = opts.unpriced })
+    unpriced = opts.unpriced, deposit = opts.deposit })
   local list = w.ns.Seller.list(P, { holdings = holdings, key = "test", log = log, now = h.NOW,
     count = function(id) return id == 1 and held.bags or 0 end })
   return list[1], P, w
@@ -31,7 +32,8 @@ end
 test("break-even covers the cost, the cut of either house and the deposits to be lost", function()
   for _, neutral in ipairs({ false, true }) do
     local item, P = goods(flat(5000, { vendor = 500 }), { record = { qty = 5, unit = 1000 }, bags = 5 }, { neutral = neutral })
-    local lost = 100 * (1 - 0.9) / 0.9
+    -- 60% of what a vendor is said to pay, for 48 hours.
+    local lost = 300 * (1 - 0.9) / 0.9
     local cut = neutral and 0.15 or 0.05
     eq(P.cut, cut)
     assert(item.breakEven * (1 - cut) - lost > 1000, "a profit at " .. item.breakEven)
@@ -62,7 +64,7 @@ end)
 
 test("Wait below break-even, below the usual price and before a weekly peak", function()
   local item = goods(flat(1000), { record = { qty = 5, unit = 990 }, bags = 5 })
-  eq({ item.verdict, item.headline }, { "wait", "Wait for 10s 43c or more" })
+  eq({ item.verdict, item.headline }, { "wait", "Wait for 10s 45c or more" })
   item = goods(flat(1000, { usual = 1300 }), { record = { qty = 5, unit = 10 }, bags = 5 })
   eq({ item.verdict, item.headline }, { "wait", "Wait for a better price" })
 
@@ -178,6 +180,109 @@ test("a price is old an hour after it was seen, also when only the item was look
   eq(w.ns.Seller.old(P, 1), true)
   w.market.latest[1].t = h.NOW + 60
   eq(w.ns.Seller.old(P, 1), true)
+end)
+
+test("learning lists fewer, but never turns goods into a vendor sale", function()
+  local function advised(rounds)
+    return goods(flat(20000, { vendor = 3000, proven = true, sold = 0 }), { record = { qty = 10, unit = 10000 }, bags = 10 },
+      { setup = function(w)
+        for i = 1, rounds do w.ns.Ledger.miss(w.market, 1, 10, h.NOW - i) end
+      end })
+  end
+  eq({ advised(0).headline, advised(2).headline }, { "List 10 now at 2g each", "List 1 now at 2g each" })
+  -- Without a recorded cost there is no loss to stop it, only the plain value of an auction.
+  local item = goods(flat(20000, { vendor = 9000, proven = true, sold = 0 }), { bags = 10 }, { setup = function(w)
+    for i = 1, 2 do w.ns.Ledger.miss(w.market, 1, 10, h.NOW - i) end
+  end })
+  assert(item.verdict ~= "vendor", item.headline)
+end)
+
+test("a vendor sale below cost needs an auction that brings less even when it sells, and names the loss", function()
+  local function advised(vendor)
+    return goods(flat(5000, { vendor = vendor, proven = true, sold = 0 }), { record = { qty = 10, unit = 10000 }, bags = 10 })
+  end
+  -- 47s 50c is left of 50s after the cut.
+  eq(advised(4700).verdict, "wait")
+  local item = advised(4800)
+  eq({ item.verdict, item.gain }, { "vendor", -52000 })
+  assert(item.reason:find("You lose 52s on each.", 1, true), item.reason)
+end)
+
+local LISTED = { qty = 10, unit = 100, listed = 10 }
+local function lowered(low, ask, deposit, more, record)
+  local opts = { posts = { { 10, ask, deposit } } }
+  for key, value in pairs(more or {}) do opts[key] = value end
+  local item = goods(flat(low), { record = record or LISTED, bags = 0 }, opts)
+  return item.verdict == "lower", item
+end
+
+test("lowering needs others 5% cheaper, a day since the last time and no more than two times", function()
+  eq({ (lowered(950, 1000, 20)), (lowered(951, 1000, 20)) }, { true, false })
+  -- Shown prices are compared: 1g 23s is no lower than 1g 23s 45c.
+  local yes, item = lowered(12345, 12345, 20)
+  eq({ yes, item.reason }, { false, "Nobody asks less than you. Give them time to sell." })
+  local function after(seconds, times)
+    return (lowered(900, 1000, 20, { lost = { each = 0, lowered = times, again = 0, t = 0, relisted = h.NOW - seconds } }))
+  end
+  eq({ after(DAY, 1), after(DAY - 1, 1), after(9 * DAY, 2) }, { true, false, false })
+end)
+
+test("all of what was cancelled goes back up, also when fewer sell in a day", function()
+  local function count(again)
+    return goods(flat(1000), { record = { qty = 20, unit = 100 }, bags = 20 },
+      { lost = { each = 0, lowered = 1, again = again, t = h.NOW, relisted = h.NOW } }).count
+  end
+  eq({ count(0), count(10) }, { 6, 10 })
+end)
+
+test("lowering has to leave clearly more than waiting, also when no cost was recorded", function()
+  eq((lowered(500, 1000, 20, nil, { qty = 0, unit = 0, listed = 10 })), true)
+  for _, deposit in ipairs({ 240, 2400 }) do
+    local yes, item = lowered(500, 1000, deposit, nil, { qty = 0, unit = 0, listed = 10 })
+    eq({ yes, item.headline }, { false, "Leave them listed" })
+  end
+end)
+
+test("auctions are left alone when a vendor would be the better place for what comes back", function()
+  local function advised(vendor)
+    local item = goods(flat(1000, { vendor = vendor }), { record = { qty = 10, unit = 10, listed = 10 }, bags = 0 },
+      { posts = { { 10, 1200, 20 } }, deposit = function() return 20 end })
+    return item.headline
+  end
+  eq({ advised(500), advised(980) }, { "List 10 again at 10s each", "Leave them listed" })
+end)
+
+test("deposits already lost count in the break-even", function()
+  local function least(each)
+    local item = goods(flat(5000), { record = { qty = 10, unit = 1000 }, bags = 10 },
+      { lost = { each = each, lowered = 0, again = 0, t = h.NOW } })
+    return item.breakEven
+  end
+  assert(least(500) * 0.95 >= 1500, "500 lost on each")
+  eq(math.floor((least(500) - least(0)) * 0.95 + 0.5), 500)
+end)
+
+test("goods without a cost are not listed for less than their deposit", function()
+  local item = goods(flat(5), { bags = 1 }, {})
+  eq({ item.verdict, item.headline, item.breakEven }, { "wait", "Wait for 12c or more" })
+end)
+
+test("the game's own deposit is used where known, else 60% and at least 1s", function()
+  local _, P, w = goods(flat(5000, { vendor = 500 }), { bags = 10 }, { deposit = function(_, qty) return qty == 10 and 77 or nil end })
+  eq({ P:deposit(1, 10), P:deposit(1, 2) }, { 770, 600 })
+  w.items[1].vendor = 1
+  eq(P:deposit(1, 2), 100)
+  local item = goods(flat(5000), { bags = 1 })
+  assert(item.how:find("for 48 hours", 1, true), item.how)
+end)
+
+test("your other characters' auctions are no rivals", function()
+  local function other(rival)
+    return goods(flat(900), { record = LISTED, bags = 0 }, { posts = { { 10, 950, 5 } }, setup = function(w)
+      w.market.latest[1].rival = rival
+    end })
+  end
+  eq({ other(nil).headline, other(990).headline, other(false).headline }, { "List 10 again at 9s each", "Leave them listed", "No advice yet" })
 end)
 
 test("missing data gives no advice and names what is missing", function()

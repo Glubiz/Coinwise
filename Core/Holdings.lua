@@ -272,7 +272,8 @@ function Holdings.vendored(markets, itemID, qty, proceeds)
 end
 
 -- Bought back from a vendor: the cost returns with the goods, and is the answer.
-function Holdings.boughtBack(markets, itemID, qty)
+function Holdings.boughtBack(markets, itemID, qty, now)
+  for _, records in pairs(markets) do credit(records, itemID, qty, now) end
   local returned = 0
   for _, records in pairs(markets) do
     local entry = records[itemID]

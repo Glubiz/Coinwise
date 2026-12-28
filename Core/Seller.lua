@@ -14,6 +14,13 @@ local MOVED = "The price moved a lot lately, so the usual price and weekly peaks
 Seller.OLD_SECONDS = 3600
 -- However badly an item sells, no more than three lost deposits are counted for one sale.
 local LEAST_CHANCE = 0.25
+-- Listing again costs a deposit: only when others are this much cheaper, once a day, and twice for the same goods.
+local UNDERCUT_PERCENT, RELIST_SECONDS, MOST_LOWERED = 95, 86400, 2
+
+-- From 1g on prices are shown in whole silver.
+local function shown(price)
+  return price and price >= 10000 and price - price % 100 or price
+end
 
 -- The lowest price for one unit that still leaves a profit on `cost`, after the cut and the deposits expected to be
 -- lost before it sells.
@@ -21,7 +28,7 @@ function Seller.breakEven(P, itemID, qty, cost)
   local chance = math.max(LEAST_CHANCE, P:saleChance(itemID))
   local deposits = P:deposit(itemID, qty) / qty * (1 - chance) / chance
   local unit = math.floor((cost + deposits) / (1 - P.cut) + 1e-6) + 1
-  -- From 1g on prices are shown in whole silver, so what is shown has to be enough.
+  -- What is shown has to be enough.
   return unit >= 10000 and math.ceil(unit / 100) * 100 or unit
 end
 
@@ -66,17 +73,34 @@ function Seller.old(P, itemID)
 end
 
 -- `price` is what a vendor pays, or is said to pay, for one.
-local function vendorWins(P, item, low, price)
-  if item.free <= 0 or not price then return false end
+local function vendorWins(P, item, qty, low, price)
+  if qty <= 0 or not price then return false end
   -- Against the better of today's and the usual price: a poor day is a reason to wait, not to give up.
   local unit = item.usual and not item.moved and math.max(low, item.usual.mid) or low
-  return price * item.free > math.max(0, P:net(item.itemID, unit, item.free))
+  -- At a loss, only when even a sure sale at the auction house brings less.
+  if item.unit and price < item.unit then return price > unit * (1 - P.cut) end
+  return price * qty > math.max(0, P:net(item.itemID, unit, qty, true, P:deposit(item.itemID, qty)))
+end
+
+-- Why your auctions are better left alone although others ask `low`; nil when listing them again is worth `lost`,
+-- the deposit of one.
+local function whyLeave(P, item, low, lost, now)
+  local itemID, n, relisted = item.itemID, item.listed, item.lost.relisted
+  if low * 100 > shown(item.ask) * UNDERCUT_PERCENT then return "That is close to your price, so a new deposit is not worth it." end
+  if relisted and now - relisted < RELIST_SECONDS then return "You changed the price less than a day ago. Give them time to sell." end
+  if item.lost.lowered >= MOST_LOWERED then return "You already listed them again twice, and each time cost a deposit." end
+  local again = P:net(itemID, low, n, true, P:deposit(itemID, n)) - lost * n
+  local stay = item.ask * n * (1 - P.cut) * LEAST_CHANCE + P:vendorFloor(itemID) * n * (1 - LEAST_CHANCE)
+  local cost = (item.unit or 0) + item.lost.each + lost * n / item.qty
+  if again <= stay or low < Seller.breakEven(P, itemID, item.lot, cost) or vendorWins(P, item, item.qty, low, P:vendor(itemID)) then
+    return "Listing again costs a new deposit, and too little would be left."
+  end
 end
 
 -- `low` is what others ask, as far as the shown price is exact.
 local function advise(P, item, args)
   local itemID, low, usual = item.itemID, item.low, item.usual
-  if low and low >= 10000 then low = low - low % 100 end
+  low = shown(low)
   if not P:commodity(itemID) then
     return verdict(item, "none", "No advice yet", "Versions of this item share an ID, so there is no single price for it.")
   end
@@ -85,15 +109,15 @@ local function advise(P, item, args)
       (usual and not item.moved and " It usually goes for " .. money(usual.mid) .. "." or ""))
   end
   local price = P:vendor(itemID)
-  if vendorWins(P, item, low, price) and not P:vendorProven(itemID) and P:vendorSellable(itemID) then
+  if vendorWins(P, item, item.free, low, price) and not P:vendorProven(itemID) and P:vendorSellable(itemID) then
     return verdict(item, "test", "Sell 1 to a vendor first", "The game lists " .. money(price) ..
       " each. If a vendor really pays that, it beats an auction.", "Sell one to any vendor, then look here again.")
   end
-  if P:vendorProven(itemID) and vendorWins(P, item, low, price) then
+  if P:vendorProven(itemID) and vendorWins(P, item, item.free, low, price) then
     figures(item, item.free, price, 0)
     return verdict(item, "vendor", "Sell " .. item.free .. " to a vendor", "A vendor has paid you " .. money(price) ..
       " each before. An auction is expected to bring less." ..
-      (item.gain and item.gain < 0 and " It is less than you paid." or ""),
+      (item.unit and price < item.unit and " You lose " .. money(math.ceil(item.unit - price)) .. " on each." or ""),
       (item.inBags < item.free and "Collect your mail, then sell" or "Sell") .. " them to any vendor.")
   end
   if not P:proven(itemID) then
@@ -102,9 +126,10 @@ local function advise(P, item, args)
 
   figures(item, item.qty, low, P.cut)
   local stay = item.listed > 0 and " Leave yours listed." or ""
-  if item.breakEven and low < item.breakEven then
-    return verdict(item, "wait", "Wait for " .. money(item.breakEven) .. " or more", "Others ask " .. money(low) ..
-      ". You need more than that to make a profit." .. stay)
+  if low < item.least then
+    return verdict(item, "wait", "Wait for " .. money(item.least) .. " or more", "Others ask " .. money(low) .. ". " ..
+      (item.lost.each > 0 and "With the deposits you lost, you need more than that" or "You need more than that") ..
+      (item.unit and " to make a profit." or " to get your deposits back.") .. stay)
   end
   local peak = not item.moved and weeklyPeak(P, itemID, low)
   if peak then
@@ -121,18 +146,16 @@ local function advise(P, item, args)
   if item.listed > 0 and ended then
     return verdict(item, "wait", "Check your mail", "The auctions Coinwise saw you list have run out.")
   end
-  if item.listed > 0 and ask and low < ask then
+  if item.listed > 0 and ask and low < shown(ask) then
     local lost = deposit or P:deposit(itemID, item.listed) / item.listed
-    if item.unit and low < Seller.breakEven(P, itemID, item.listed, item.unit + lost) then
-      return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) ..
-        ". Listing again costs a new deposit, and then nothing is left as profit.")
-    end
+    local why = whyLeave(P, item, low, lost, args.now)
+    if why then return verdict(item, "wait", "Leave them listed", "Others ask " .. money(low) .. ". " .. why) end
     figures(item, item.listed, low, P.cut, lost * item.listed)
     item.price, item.lostDeposit = low, true
     return verdict(item, "lower", "List " .. item.listed .. " again at " .. money(low) .. " each", "You ask " .. money(ask) ..
       ", others ask " .. money(low) .. ". Cancelling loses the deposit, " .. (deposit and "" or "about ") ..
       money(math.max(1, math.floor(lost * item.listed + 0.5))) .. ".",
-      "Cancel yours in the Auctions tab, collect the mail, then list them again.")
+      "Cancel yours in the Auctions tab, collect the mail, then list them again for 48 hours.")
   end
 
   local room = math.floor(P:demand(itemID)) - item.listed
@@ -146,7 +169,8 @@ local function advise(P, item, args)
     end
     return verdict(item, "wait", "Leave them listed", "Nobody asks less than you. Give them time to sell.")
   end
-  local n = math.min(item.free, math.max(1, room))
+  -- What was cancelled to be listed again all goes back.
+  local n = math.min(item.free, math.max(1, room, item.lost.again))
   figures(item, n, low, P.cut)
   item.price = low
   local reason = "The price is about as usual."
@@ -161,7 +185,7 @@ local function advise(P, item, args)
   if n < item.free then reason = reason .. " Only about " .. n .. " more will sell in a day, so keep the rest for later." end
   return verdict(item, "list", "List " .. n .. " now at " .. money(low) .. " each", reason,
     (item.inBags < n and "Collect your mail first. " or "") .. "Use the Sell tab of the auction house: " .. n .. " at " ..
-      money(low) .. " each.")
+      money(low) .. " each, for 48 hours.")
 end
 
 local function describe(P, itemID, args)
@@ -175,8 +199,11 @@ local function describe(P, itemID, args)
   if qty <= 0 then return nil end
   local item = { key = itemID, itemID = itemID, qty = qty, inBags = inBags, mail = mail, free = inBags + mail,
     listed = listed, paid = math.min(paid, qty), unit = unit, low = P:low(itemID), usual = P:usual(itemID),
-    sold = P:sold(itemID), moved = P:moved(itemID) }
-  if unit then item.breakEven = Seller.breakEven(P, itemID, qty, unit) end
+    sold = P:sold(itemID), moved = P:moved(itemID), lost = ns.Ledger.lost(args.log, itemID) }
+  if latest and latest.rival ~= nil then item.low = latest.rival or nil end
+  item.lot = math.min(qty, math.max(1, listed, math.floor(P:demand(itemID)), item.lost.again))
+  item.least = Seller.breakEven(P, itemID, item.lot, (unit or 0) + item.lost.each)
+  item.breakEven = unit and item.least
   item.ask = listed > 0 and ns.Ledger.asked(args.log, itemID, args.key, args.now) or nil
   item.place = listed == qty and "Listed" or listed > 0 and "Partly listed" or inBags == 0 and "In the mail" or "Not listed"
   advise(P, item, args)
