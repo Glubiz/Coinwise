@@ -18,6 +18,73 @@ function Runs.new(id, name, size, now)
   return { id = id, name = name, size = size, start = now, last = now, coin = 0, items = {}, open = true, due = true }
 end
 
+local function numbers(from, fields, optional)
+  for _, field in ipairs(fields) do
+    local value = from[field]
+    if type(value) ~= "number" and not (optional and value == nil) then return false end
+  end
+  return true
+end
+
+local function validItems(items)
+  if type(items) ~= "table" then return false end
+  for itemID, entry in pairs(items) do
+    if type(itemID) ~= "number" or type(entry) ~= "table" or not numbers(entry, { "n" })
+      or not numbers(entry, { "q", "sold", "got", "vendor" }, true) then
+      return false
+    end
+  end
+  return true
+end
+
+local function valid(run)
+  if type(run) ~= "table" or not numbers(run, { "start", "last", "coin", "size" }) or not validItems(run.items)
+    or not numbers(run, { "id", "leftAt", "doneAt", "backAt", "gotAt", "repair" }, true) then
+    return false
+  end
+  local finished = run.state == "done" or run.state == "early"
+  if finished and not run.doneAt or not finished and run.state ~= nil and run.state ~= "unfinished" then return false end
+  if run.name ~= nil and type(run.name) ~= "string" or run.names ~= nil and type(run.names) ~= "table" then return false end
+  if run.boss ~= nil and (type(run.boss) ~= "table" or not run.boss.id) then return false end
+  if run.kill ~= nil and (type(run.kill) ~= "table" or not run.kill.id or not numbers(run.kill, { "t" })) then return false end
+  if (run.since ~= nil) ~= (run.backAt ~= nil) and run.open then return false end
+  local since = run.since
+  return since == nil or type(since) == "table" and numbers(since, { "coin" }) and validItems(since.items)
+    and numbers(since, { "leftAt", "gotAt" }, true)
+end
+
+local function validSale(sale)
+  if type(sale) ~= "table" or not numbers(sale, { "id", "n", "unit" }) or type(sale.credits) ~= "table" then return false end
+  for _, credit in ipairs(sale.credits) do
+    if type(credit) ~= "table" or not credit.key or not numbers(credit, { "n" }) then return false end
+  end
+  return true
+end
+
+-- The valid entries of a saved list in their order, also when the list has holes.
+local function sound(list, check)
+  local places, kept = {}, {}
+  for i, entry in pairs(list) do
+    if type(i) == "number" and check(entry) then places[#places + 1] = i end
+  end
+  table.sort(places)
+  for i, place in ipairs(places) do kept[i] = list[place] end
+  return kept
+end
+
+-- Drops what a damaged save left in the wrong shape.
+function Runs.mend(char)
+  local all = char.dungeons
+  if type(all) ~= "table" or type(all.runs) ~= "table" then char.dungeons = nil return end
+  all.runs = sound(all.runs, valid)
+  if all.keys ~= nil and type(all.keys) ~= "number" then
+    -- Without the counter a new run could get the name of an old one, so old sales can no longer be undone.
+    all.keys, all.vendor = nil, nil
+    for _, run in ipairs(all.runs) do run.key = nil end
+  end
+  if all.vendor ~= nil then all.vendor = type(all.vendor) == "table" and sound(all.vendor, validSale) or nil end
+end
+
 -- Moves the run along when the clock was set back, so that no time is lost or added.
 function Runs.sync(run, now)
   local back = run.last - now

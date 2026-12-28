@@ -134,14 +134,14 @@ end
 local RECIPE = { id = 9, itemID = 3, min = 1, reagents = { { 1, 2 }, { 2, 1 } } }
 
 local function buyCheap(ns, market)
-  eq(ns.Deals.craft(ns.App.pricing(), RECIPE).gain, 3249)
+  eq(ns.Deals.craft(ns.App.pricing(), RECIPE).gain, 3225)
   table.remove(market.latest[1].tiers, 1)
   ns.Events.fire("BUY_DONE", 1, 20, 10000)
 end
 
 local function onlyB(ns)
   local play = ns.Deals.craft(ns.App.pricing(), RECIPE)
-  eq({ play.qty, #play.buys, play.buys[1].itemID, play.gain }, { 10, 1, 2, 3249 })
+  eq({ play.qty, #play.buys, play.buys[1].itemID, play.gain }, { 10, 1, 2, 3225 })
 end
 
 local function paid(ns)
@@ -276,7 +276,7 @@ test("the paid record shrinks with the stock and never outlives it", function()
   m.bags[1] = 10
   bags(m)
   P = ns.App.pricing()
-  eq(P:ownedValue(1, 10), 2000 + P:net(1, P:sell(1), 6))
+  eq(P:ownedValue(1, 10), 2000 + P:net(1, P:sell(1), 6, true, 1))
   m.bags[1] = 0
   bags(m)
   eq(paid(ns), nil)
@@ -287,7 +287,7 @@ test("saved data without a paid record still plans", function()
   table.remove(market.latest[1].tiers, 1)
   ns.App.char().bought = { [1] = { qty = 20, had = 0, t = m.now } }
   local P = ns.App.pricing()
-  eq(P:ownedValue(1, 20), P:net(1, P:sell(1), 20))
+  eq(P:ownedValue(1, 20), P:net(1, P:sell(1), 20, true, 1))
   m.fire("BAG_UPDATE_DELAYED")
   eq(paid(ns), nil)
 end)

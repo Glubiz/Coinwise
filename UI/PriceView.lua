@@ -9,7 +9,7 @@ local NEEDED = 5
 -- The middle line of the weekday bars and the longest bar on either side of it.
 local ZERO, LONGEST = 50, 31
 local DAY_NAMES = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
-local ORDER = { ["Buy now"] = 1, ["Sell yours"] = 2, ["Hold yours"] = 3, Wait = 4, ["No edge"] = 5, Learning = 6 }
+local ORDER = { ["Buy now"] = 1, ["Sell yours"] = 2, ["Hold yours"] = 3, ["Kept"] = 2, Wait = 4, ["No edge"] = 5, Learning = 6 }
 local LABEL = { drop = "Sudden drop", spike = "Short spike", weekly = "Weekly swing", climb = "Climbing",
   fall = "Falling", steady = "No clear pattern", learning = "Still learning" }
 
@@ -49,6 +49,11 @@ local function analyse(P)
       if usual then
         items[#items + 1] = { key = itemID, series = series, usual = usual,
           pattern = ns.Patterns.analyse(series, P.day, P:proven(itemID), P:moved(itemID)) }
+        -- Nothing of it is free to sell while all you have is kept.
+        local pattern = items[#items].pattern
+        if pattern.verdict == "Sell yours" and ns.Keep.units(P.keep, itemID) > 0 and P:owned(itemID) == 0 then
+          pattern.verdict = "Kept"
+        end
       end
     end
   end
@@ -105,6 +110,7 @@ end
 local function advice(item)
   local p, usual = item.pattern, item.usual
   local money = Theme.money
+  if p.verdict == "Kept" then return "You keep yours back, so there is nothing to sell." end
   if p.reason then return "Do not act on this price." end
   if p.kind == "drop" then
     return "Buy near " .. money(p.buyAt) .. ". The usual price is " .. money(p.sellAt) .. ".", { above = p.sellAt }

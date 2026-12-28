@@ -10,8 +10,17 @@ local COLOR = { list = "profit", lower = "warn", vendor = "profit", test = "acce
 local w = { facts = {} }
 local list, redraw, cache, current, message
 
+local function stale(P, item)
+  local _, _, old = ns.Seller.said(P, item)
+  return old
+end
+
 local function show()
   if not current then return end
+  if stale(ns.App.pricing(), current) then
+    Theme.startScan()
+    return redraw()
+  end
   local ok, text = ns.Buyer.openNative(current.itemID)
   message = ok and "Shown in the auction house." or text
   redraw()
@@ -35,11 +44,11 @@ local function fillRow(row, item)
   row.icon:SetItem(item.itemID, item.qty)
   row.name:SetText(Theme.name(ns.App.pricing(), item.itemID))
   Theme.nameColor(row.name, item.itemID)
-  local old = item.price ~= nil and ns.Seller.old(ns.App.pricing(), item.itemID)
+  local old = stale(ns.App.pricing(), item)
   row.place:SetText(old and "Old price" or item.place)
   Theme.color(row.place, old and "warn" or "secondary")
-  row.verdict:SetText(LABEL[item.verdict])
-  Theme.color(row.verdict, COLOR[item.verdict])
+  row.verdict:SetText(old and "Scan first" or LABEL[item.verdict])
+  Theme.color(row.verdict, old and "warn" or COLOR[item.verdict])
   local tall = row.name:GetStringHeight()
   local top = math.floor((ROW_HEIGHT - tall - 21) / 2)
   Theme.place(row.name, row, 68, top)
@@ -136,11 +145,11 @@ local function note(P, item)
   return table.concat(parts, " ")
 end
 
-local function drawFacts(item)
+local function drawFacts(item, old)
   local usual = item.usual
   local facts = {
     { "Lowest price that makes a profit", item.breakEven and Theme.money(item.breakEven) or "No cost recorded" },
-    { "Cheapest from others", item.low and Theme.money(item.low) or "None listed" },
+    { old and "Price when last scanned" or "Cheapest from others", item.low and Theme.money(item.low) or "None listed" },
     { "Usual price", item.moved and "Price moved" or usual and Theme.money(usual.mid) or "Not known" },
     { "You sold in two weeks", tostring(item.sold) },
   }
@@ -161,31 +170,33 @@ local function drawDetail(P, item)
   local name = w.name:GetStringHeight()
   Theme.place(w.name, w.detail, 74, math.max(0, math.floor((60 - name) / 2)))
   flow.y = math.max(60, name) + 10
-  local priced = item.price ~= nil or item.verdict == "wait"
-  flow.say(w.old, priced and ns.Seller.old(P, item.itemID) and
-    "This price may be out of date. Scan again before you list." or nil, 6)
-  Theme.color(w.headline, COLOR[item.verdict])
-  flow.say(w.headline, Theme.coins(item.headline), 6)
-  flow.say(w.reason, Theme.coins(item.reason), 10)
-  w.figures:SetShown(item.back ~= nil)
-  if item.back then
+  local headline, reason, old, outdated = ns.Seller.said(P, item)
+  flow.say(w.old, outdated, 6)
+  Theme.color(w.headline, old and "text" or COLOR[item.verdict])
+  flow.say(w.headline, Theme.coins(headline), 6)
+  flow.say(w.reason, Theme.coins(reason), 10)
+  local figures = item.back ~= nil and not old
+  w.figures:SetShown(figures)
+  if figures then
     local unknown = "Not known"
     w.figures:SetAmounts({ item.spent or unknown, item.back, item.gain or unknown }, 3)
     flow.put(w.figures, Theme.FIGURES_HEIGHT, 6)
   end
-  flow.say(w.note, note(P, item), 10)
-  drawFacts(item)
+  flow.say(w.note, not old and note(P, item) or nil, 10)
+  drawFacts(item, old)
   flow.put(w.card, w.card:GetHeight(), 10)
   flow.say(w.hint, item.hint and Theme.coins(item.hint), 8)
-  flow.say(w.how, item.how and Theme.coins(item.how), 8)
+  flow.say(w.how, item.how and not old and Theme.coins(item.how), 8)
   flow.say(w.status, message, 8)
   -- The button stands at the bottom; a long text makes the window taller.
   local extra = math.max(0, math.ceil(flow.y + 66 - w.height))
   ns.AuctionView.stretch(extra)
   w.detail:SetHeight(w.height + extra)
   local open = ns.Scanner.isOpen()
-  w.show:SetLabel(open and "Show in auction house" or "Auction house is closed")
-  w.show:SetActive(open)
+  local scanning = old and Theme.scan.running
+  local label = scanning and "Scanning..." or old and "Scan now" or "Show in auction house"
+  w.show:SetLabel(open and label or "Auction house is closed")
+  w.show:SetActive(open and not scanning)
 end
 
 local function draw()

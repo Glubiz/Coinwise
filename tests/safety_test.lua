@@ -206,12 +206,12 @@ test("part of a list is asked for again, and never counts as checked", function(
   ns.Scanner.check({ 1 })
   sent(1)
   m.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 1)
-  eq(latest(1).checked, nil)
+  eq({ latest(1).checked, latest(1).part }, { nil, true })
   m.update(1.1)
   eq(m.count("RequestMoreCommoditySearchResults"), 1)
   m.fullSearch = true
   m.fire("COMMODITY_SEARCH_RESULTS_ADDED", 1)
-  eq({ latest(1).checked ~= nil, said[#said][1] }, { true, "CHECK_DONE" })
+  eq({ latest(1).checked ~= nil, said[#said][1], latest(1).part }, { true, "CHECK_DONE" })
   -- A later partial answer does not throw the whole one away.
   local whole = latest(1)
   m.fullSearch = false

@@ -4,7 +4,7 @@ local Theme = ns.Theme
 local Bar = {}
 ns.DungeonBar = Bar
 
-local WIDTH, HEIGHT, TEXT, BUTTONS = 660, 80, 188, 430
+local WIDTH, HEIGHT, TEXT, BUTTONS, SPACE = 660, 80, 188, 430, 10
 local window
 local w = {}
 
@@ -32,6 +32,19 @@ local function build()
   w.leave = Theme.button(window, 28, 44, "plain", "X", Runs.leave)
   Theme.place(w.leave, window, WIDTH - 10, 18)
   Bar.request = Theme.watch(window, Bar.draw, 1)
+end
+
+-- Keeps clear of the farm tracker, wherever either was dragged.
+local function moveClear()
+  local farm = ns.TrackerBar.window
+  if not farm or not farm:IsShown() or IsMouseButtonDown() then return end
+  local x, y, width, height = window:GetRect()
+  local farmX, farmY, farmWidth, farmHeight = farm:GetRect()
+  if not x or not farmX then return end
+  if x >= farmX + farmWidth or farmX >= x + width or y >= farmY + farmHeight or farmY >= y + height then return end
+  local below = farmY - height - SPACE
+  window:ClearAllPoints()
+  window:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, below >= 0 and below or farmY + farmHeight + SPACE)
 end
 
 function Bar.draw()
@@ -63,6 +76,7 @@ function Bar.draw()
   Theme.place(w.name, window, TEXT, top)
   Theme.place(w.looted, window, TEXT, top + tall + 2)
   Theme.place(w.unpriced, window, TEXT, top + tall + 19)
+  moveClear()
 end
 
 ns.Events.listen("DUNGEON_UPDATED", function()
@@ -73,4 +87,9 @@ ns.Events.listen("DUNGEON_UPDATED", function()
   if not window then build() end
   if window:IsShown() then return Bar.request() end
   window:Show()
+end)
+
+-- The farm tracker was loaded first, so it is up by now.
+ns.Events.listen("SESSION_UPDATED", function()
+  if window and window:IsShown() then Bar.request() end
 end)

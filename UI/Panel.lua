@@ -7,13 +7,17 @@ ns.Panel = Panel
 local WIDTH, PAD = 410, 18
 local CONTENT = WIDTH - 2 * PAD
 local GAIN = 134
-local COOLDOWNS, NEXT, FARMS, TRIES, READY = 2, 3, 3, 3, 3
+local NEXT, FARMS, TRIES, READY = 3, 3, 3, 6
+-- The panel fits the game's 768 units high: what does not is folded away, a level at a time.
+local MAX_HEIGHT, LEVELS = 700, 3
 local TIMES = { { 30, "30 min" }, { 60, "1 hour" }, { 120, "2 hours" } }
 local MODES = { "town", "farm" }
 
 local window, request, flow
 local w = { times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries = {}, ready = {} }
 local message
+-- How much is folded away, and which list was opened: "ready" or "options".
+local level, opened = 0, nil
 
 local function say(text)
   message = text
@@ -39,6 +43,37 @@ local function setting(key, value)
   ns.App.db.settings[key] = value
   message = nil
   request()
+end
+
+-- Lines shown when a region that has them is pointed at.
+local function showLines(region)
+  if not region.lines or not region.lines[1] then return end
+  GameTooltip:SetOwner(region, "ANCHOR_LEFT")
+  GameTooltip:SetText(Theme.coins(region.lines[1]), 1, 1, 1, 1, true)
+  for i = 2, #region.lines do GameTooltip:AddLine(Theme.coins(region.lines[i]), 1, 1, 1, true) end
+  GameTooltip:Show()
+end
+
+local function explains(region)
+  region:EnableMouse(true)
+  region:SetScript("OnEnter", showLines)
+  region:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function resize(button, width, height)
+  button:SetSize(width, height)
+  button.label:SetWidth(width - 8)
+end
+
+local function open(which)
+  opened = opened ~= which and which or nil
+  request()
+end
+
+local function link(onClick)
+  local button = Theme.button(window, 150, 22, "plain", "", onClick)
+  Theme.color(button.label, "accent")
+  return button
 end
 
 -- A divider, an icon, a title and a detail. `right` is the room kept free beside the title for what stands there;
@@ -70,7 +105,7 @@ local function putRow(frame)
   Theme.place(frame.title, frame, frame.left, top)
   local under = math.max(top + title + 2, frame.below)
   Theme.place(frame.detail, frame, frame.left, under)
-  local height = math.max(8 + size, under + detail) + 8
+  local height = math.max(8 + size, under + (frame.detail:IsShown() and detail or 0), frame.least or 0) + 8
   frame:SetSize(CONTENT, height)
   flow.put(frame, height)
 end
@@ -79,6 +114,7 @@ local function stepRow()
   local frame = row(42, 86)
   frame.act = Theme.button(frame, 78, 42, "accent", "")
   Theme.place(frame.act, frame, CONTENT - 78, 8)
+  explains(frame)
   return frame
 end
 
@@ -88,6 +124,7 @@ local function farmButtons()
   Theme.place(frame.pin, frame, CONTENT - 130, 6)
   frame.act = Theme.button(frame, 68, 32, "accent", "Start")
   Theme.place(frame.act, frame, CONTENT - 68, 6)
+  explains(frame)
   return frame
 end
 
@@ -112,9 +149,10 @@ local function build()
   w.modes = Theme.tabs(window, { "In town", "Farming" }, (CONTENT - 6) / 2, 42,
     function(i) setting("mode", MODES[i]) end)
 
-  for i = 1, COOLDOWNS do w.cooldowns[i] = stepRow() end
+  for i = 1, READY do w.cooldowns[i] = stepRow() end
   w.head = CreateFrame("Frame", nil, window)
   Theme.place(w.head, window, 0, 0)
+  explains(w.head)
   w.head.icon = Theme.icon(w.head, 60)
   Theme.place(w.head.icon, w.head, 0, 0)
   w.head.title = Theme.text(w.head, 21, "text", CONTENT - 74, true)
@@ -133,15 +171,25 @@ local function build()
     Theme.place(line.gain, line, CONTENT - GAIN, 17)
     w.next[i] = line
   end
-  w.readyTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, READY do
     local line = row(38, GAIN + 6)
     line.gain = Theme.text(line, 18, "profit", GAIN, false, "RIGHT")
     Theme.place(line.gain, line, CONTENT - GAIN, 17)
+    explains(line)
     w.ready[i] = line
   end
-  w.readyMore = Theme.text(window, 15, "secondary", CONTENT)
+  w.readyMore = link(function() open("ready") end)
+  w.options = link(function() open("options") end)
+  w.why_link = link()
+  w.why_link:SetLabel("Why this plan?")
+  w.why_link:SetScript("OnEnter", showLines)
+  w.why_link:SetScript("OnLeave", function() GameTooltip:Hide() end)
   w.keep = Theme.button(window, CONTENT, 36, "control", "Keep back", function() ns.KeepView.toggle() end)
+  w.pinPlan = Theme.button(window, (CONTENT - 6) / 2, 36, "control", "Pin this plan", function() ns.Pins.pin(w.top) end)
+  w.resume = Theme.button(window, CONTENT, 36, "control", "Show pinned plan", function() ns.Pins.pause(false) end)
+  ns.PinView.build(window, CONTENT, say)
+  w.scan.button:SetScript("OnEnter", showLines)
+  w.scan.button:SetScript("OnLeave", function() GameTooltip:Hide() end)
   w.farmTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, FARMS do w.farms[i] = farmButtons() end
   w.tryTitle = Theme.text(window, 17, "accent", CONTENT)
@@ -158,7 +206,8 @@ end
 
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
-    "here", "dungeons", "message", "half", "readyTitle", "readyMore" }) do
+    "here", "dungeons", "message", "half", "readyMore", "options",
+    "why_link", "keep", "pinPlan", "resume" }) do
     w[key]:Hide()
   end
   for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries, w.ready }) do
@@ -166,22 +215,34 @@ local function hideAll()
   end
 end
 
-local function header()
+-- The title line only; answers the settings.
+local function header(pinned)
   local settings = ns.App.db.settings
   local age, color = Theme.age()
   w.age:SetText(age)
   Theme.color(w.age, color)
   w.scan:update()
+  w.scan.button:SetShown(not pinned)
   for i, button in ipairs(w.times) do
+    button:SetShown(not pinned)
     button:SetStyle(TIMES[i][1] == settings.minutes and "selected" or "tab")
   end
+  for _, button in ipairs(w.modes) do button:SetShown(not pinned) end
+  if pinned then
+    w.scan.note:Hide()
+    flow.y = 46
+    return
+  end
   flow.y = 90
-  flow.say(w.scan.note, w.scan.note:GetText())
+  local note = w.scan.note:GetText()
+  -- Folded, the line about scanning is read from the button.
+  w.scan.button.lines = level >= 3 and note and { note } or nil
+  flow.say(w.scan.note, level < 3 and note or nil)
   for i, button in ipairs(w.modes) do
     Theme.place(button, window, PAD + (i - 1) * ((CONTENT - 6) / 2 + 6), flow.y)
   end
   w.modes.select(settings.mode == MODES[1] and 1 or 2)
-  flow.y = flow.y + 54
+  flow.y = flow.y + (level < 3 and 54 or 48)
 end
 
 local function action(button, label, onClick)
@@ -194,7 +255,10 @@ local function step(index, itemID, title, detail, label, onClick)
   local frame = w.steps[index]
   frame.icon:SetItem(itemID)
   frame.title:SetText(index .. ". " .. title)
+  frame.title:SetMaxLines(level >= 3 and 2 or 6)
   frame.detail:SetText(detail)
+  frame.detail:SetShown(level < 3)
+  frame.lines = level >= 3 and { title, detail } or nil
   action(frame.act, label or "", onClick)
   putRow(frame)
 end
@@ -243,7 +307,9 @@ end
 local function headline(P, play)
   local head = w.head
   head.icon:SetItem(play.itemID, play.qty)
+  head.title:SetMaxLines(level >= 3 and 2 or 5)
   head.title:SetText(title(P, play))
+  head.lines = level >= 3 and { title(P, play) } or nil
   head.detail:SetText("About " .. ns.Format.duration(play.seconds) ..
     (toVendor(play) and ". No auction cut." or ""))
   local tall, small = head.title:GetStringHeight(), head.detail:GetStringHeight()
@@ -255,67 +321,73 @@ local function headline(P, play)
   flow.put(head, height, 10)
 end
 
--- Cooldowns of other characters, and this one's Salt Shaker; this one's recipes are at the top already.
-local function readyNow(P)
-  local rows = ns.App.cooldowns(true)
-  if not rows[1] then return end
-  flow.y = flow.y + 6
-  flow.say(w.readyTitle, "Ready now", 6)
-  for i, line in ipairs(w.ready) do
+-- One block for every ready cooldown: this character's plan first, then the others. Answers whether it is open.
+local function readyBlock(P, result)
+  local rows = {}
+  for _, play in ipairs(result.first) do rows[#rows + 1] = { play = play } end
+  for _, other in ipairs(ns.App.cooldowns(true)) do rows[#rows + 1] = other end
+  if not rows[1] then return false end
+  local all = opened == "ready" and rows[2] ~= nil
+  local crafts, others, shown = 0, 0, 0
+  for i = 1, all and math.min(READY, #rows) or 1 do
     local ready = rows[i]
-    if not ready then break end
-    line.icon:SetItem(ready.itemID)
-    line.title:SetText(ready.name .. ": " .. Theme.name(P, ready.itemID))
-    line.detail:SetText(ready.current and "Use your Salt Shaker." or ("Log in to " .. ready.name .. "."))
-    if ready.profit then
-      Theme.setGain(line.gain, ready.profit)
+    local frame
+    local play = ready.play
+    if play then
+      crafts = crafts + 1
+      frame = w.cooldowns[crafts]
+      frame.icon:SetItem(play.itemID)
+      frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
+      frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play) ..
+        (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
+      action(frame.act, "Craft", function() craft(play, 1) end)
     else
-      line.gain:SetText("No price yet")
-      Theme.color(line.gain, "secondary")
+      others = others + 1
+      frame = w.ready[others]
+      frame.icon:SetItem(ready.itemID)
+      frame.title:SetText(ready.name .. ": " .. Theme.name(P, ready.itemID))
+      frame.detail:SetText((all and "" or "Ready now. ") ..
+        (ready.current and "Use your Salt Shaker." or ("Log in to " .. ready.name .. ".")))
+      if ready.profit then
+        Theme.setGain(frame.gain, ready.profit)
+      else
+        frame.gain:SetText("No price yet")
+        Theme.color(frame.gain, "secondary")
+      end
     end
-    putRow(line)
+    frame.detail:SetShown(true)
+    -- In the open list long names are cut to two lines; the rest is read by pointing at the row.
+    frame.title:SetMaxLines(all and 2 or 4)
+    frame.detail:SetMaxLines(all and 2 or 4)
+    frame.lines = all and { frame.title:GetText(), frame.detail:GetText() } or nil
+    -- Room for the link under what stands at the right.
+    local linked = i == 1 and rows[2] and not all
+    frame.least = linked and (play and 76 or 62) or 0
+    local top = flow.y
+    putRow(frame)
+    if i > 1 and flow.y > MAX_HEIGHT - 90 then
+      frame:Hide()
+      flow.y = top
+      break
+    end
+    shown = i
+    if linked then
+      w.readyMore:SetLabel(#rows - 1 .. " more")
+      resize(w.readyMore, 86, 22)
+      Theme.place(w.readyMore, window, PAD + CONTENT - 86, top + (play and 54 or 42))
+      w.readyMore:Show()
+    end
   end
-  flow.say(w.readyMore, rows[READY + 1] and (#rows - READY .. " more") or nil, 8)
+  if all then
+    local hidden = #rows - shown
+    w.readyMore:SetLabel(hidden > 0 and ("Show less (" .. hidden .. " not shown)") or "Show less")
+    resize(w.readyMore, CONTENT, 22)
+    flow.put(w.readyMore, 22, 6)
+  end
+  return all
 end
 
-local function town(P, result)
-  for i, play in ipairs(result.first) do
-    local frame = w.cooldowns[i]
-    if not frame then break end
-    frame.icon:SetItem(play.itemID)
-    frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
-    frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play) ..
-      (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
-    action(frame.act, "Craft", function() craft(play, 1) end)
-    putRow(frame)
-  end
-
-  local top = result.ranked[1]
-  if not top then
-    if result.first[1] or ns.Keep.nothing(P.money, P.kept) then return end
-    local text = "Nothing pays after costs right now."
-    if not next(ns.App.char().recipes) then
-      text = text .. " Open your profession window once so Coinwise can read your recipes."
-    end
-    return flow.say(w.empty, text, 10)
-  end
-  if result.first[1] then flow.y = flow.y + 6 end
-  headline(P, top)
-  w.figures:SetPlay(top)
-  flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
-  flow.say(w.note, Theme.figuresNote(top), 8)
-  steps(P, top)
-  -- The steps already say what a plain craft sells for.
-  local special = (top.ownedCost or 0) + (top.vendorCost or 0) > 0
-  local why = (special or not top.recipeID) and top.reason or nil
-  flow.y = flow.y + 6
-  if top.limitWhy then why = (why and why .. " " or "") .. top.limitWhy end
-  flow.say(w.why, why and Theme.coins(why), 4)
-  flow.say(w.sure, Theme.coins(top.sure), 12)
-
-  if not result.ranked[2] then return end
-  flow.y = flow.y + 4
-  flow.say(w.nextTitle, "Other good options", 6)
+local function otherOptions(P, result)
   for i, line in ipairs(w.next) do
     local play = result.ranked[i + 1]
     if not play then break end
@@ -328,10 +400,73 @@ local function town(P, result)
   end
 end
 
+local function town(P, result)
+  local top = result.ranked[1]
+  if not top then
+    if result.first[1] or ns.Keep.nothing(P.money, P.kept) then return end
+    local text = "Nothing pays after costs right now."
+    if not next(ns.App.char().recipes) then
+      text = text .. " Open your profession window once so Coinwise can read your recipes."
+    end
+    return flow.say(w.empty, text, 10)
+  end
+  local more = math.min(NEXT, #result.ranked - 1)
+  if level >= 2 and opened == "options" and more > 0 then
+    otherOptions(P, result)
+    w.options:SetLabel("Back to the plan")
+    resize(w.options, CONTENT, 22)
+    return flow.put(w.options, 22, 6)
+  end
+  w.top = top
+  if flow.y > 0 then flow.y = flow.y + 4 end
+  headline(P, top)
+  w.figures:SetPlay(top)
+  flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
+  local note = Theme.figuresNote(top)
+  if level < 1 then flow.say(w.note, note, 8) end
+  steps(P, top)
+  -- The steps already say what a plain craft sells for.
+  local special = (top.ownedCost or 0) + (top.vendorCost or 0) > 0
+  local why = (special or not top.recipeID) and top.reason or nil
+  if top.limitWhy then why = (why and why .. " " or "") .. top.limitWhy end
+  flow.y = flow.y + 6
+  if level < 1 then
+    flow.say(w.why, why and Theme.coins(why), 4)
+    flow.say(w.sure, Theme.coins(top.sure), 12)
+  else
+    -- A warning about the money stays on screen.
+    local unconfirmed = Theme.unconfirmed(P, top)
+    local shaky = unconfirmed or top.sure == ns.Deals.MOVED or top.confidence == "guess"
+    local warning = unconfirmed and "The vendor price is not confirmed. " or ""
+    if shaky then flow.say(w.sure, Theme.coins(warning .. top.sure), 8) end
+    local lines = {}
+    for _, line in ipairs({ note ~= "" and note or nil, why, top.sure }) do lines[#lines + 1] = line end
+    w.why_link.lines = lines
+    Theme.place(w.why_link, window, PAD, flow.y)
+    w.why_link:Show()
+    if level >= 2 and more > 0 then
+      w.options:SetLabel(more .. (more == 1 and " more option" or " more options"))
+      resize(w.options, 150, 22)
+      Theme.place(w.options, window, PAD + CONTENT - 150, flow.y)
+      w.options:Show()
+    end
+    flow.y = flow.y + 28
+  end
+
+  if level >= 2 or more < 1 then return end
+  flow.y = flow.y + 4
+  flow.say(w.nextTitle, "Other good options", 6)
+  otherOptions(P, result)
+end
+
 local function farmRow(frame, farm, itemID, heading, detail)
   if itemID then frame.icon:SetItem(itemID) else frame.icon:SetCoin() end
+  frame.title:SetMaxLines(level >= 2 and 2 or 6)
   frame.title:SetText(heading)
   frame.detail:SetText(detail)
+  frame.detail:SetShown(level < 1)
+  frame.below = level < 1 and 40 or 0
+  frame.lines = level >= 1 and { heading, detail } or nil
   frame.pin:SetActive(farm.x ~= nil)
   frame.pin:SetScript("OnClick", function() pin(farm) end)
   frame.act:SetScript("OnClick", function() start(farm) end)
@@ -346,7 +481,7 @@ local function farming(P, result)
   if measured[1] then flow.say(w.farmTitle, "Your measured farms", 6) end
   for i, frame in ipairs(w.farms) do
     local play = measured[i]
-    if not play then break end
+    if not play or level >= 3 and i > 2 then break end
     farmRow(frame, play.farm, play.itemID, play.farm.name,
       Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " ..
         Theme.coins(play.split) .. ". " .. play.sure)
@@ -357,7 +492,7 @@ local function farming(P, result)
   end
   for i, frame in ipairs(w.tries) do
     local try = result.worthTrying[i]
-    if not try then break end
+    if not try or level >= 3 and i > 2 then break end
     local drops = {}
     for _, itemID in ipairs(try.farm.drops) do drops[#drops + 1] = Theme.name(P, itemID) end
     local detail = try.farm.zone .. "."
@@ -372,26 +507,69 @@ local function farming(P, result)
   flow.put(w.dungeons, 42, 8, (CONTENT - 6) / 2 + 6)
 end
 
-function Panel.draw()
+local function content(pinned, P, result)
   hideAll()
-  header()
-  local P = ns.App.pricing()
-  local result = ns.App.plays()
+  ns.PinView.hide()
+  local showing = pinned and not pinned.pin.paused
+  header(showing)
+  if showing then
+    if pinned.broken or not pcall(ns.PinView.draw, flow, pinned) then
+      ns.PinView.hide()
+      header(showing)
+      ns.PinView.broken(flow)
+    end
+    return flow.say(w.message, message, 8)
+  end
   local scanned = P.market.lastScan ~= nil
+  local inTown = ns.App.db.settings.mode == MODES[1]
+  -- Fully folded, the way back to a paused plan takes the place of "Pin this plan".
+  local folded = pinned and level >= LEVELS
+  if pinned and not folded then
+    resize(w.resume, CONTENT, 36)
+    flow.put(w.resume, 36, 8)
+  end
   local nothing = ns.Keep.nothing(P.money, P.kept)
   local limit = nothing and Theme.coins(nothing) or P:full() and ns.Deals.HALF
   if limit then flow.say(w.half, limit, 10) end
   if not scanned then flow.say(w.empty, "Scan at the auction house first.", 10) end
-  if ns.App.db.settings.mode == "farm" then
-    farming(P, result)
-  elseif scanned then
-    town(P, result)
+  w.top = nil
+  local listed = inTown and readyBlock(P, result)
+  if not listed then
+    if not inTown then
+      farming(P, result)
+    elseif scanned then
+      town(P, result)
+    end
   end
-  if ns.App.db.settings.mode == "town" then readyNow(P) end
   flow.say(w.message, message, 8)
   flow.y = flow.y + 6
-  flow.put(w.keep, 36, 6)
-  local height = flow.y + PAD - 6
+  if w.top or folded then
+    local left = folded and w.resume or w.pinPlan
+    resize(left, (CONTENT - 6) / 2, 36)
+    resize(w.keep, (CONTENT - 6) / 2, 36)
+    Theme.place(left, window, PAD, flow.y)
+    left:Show()
+    Theme.place(w.keep, window, PAD + (CONTENT - 6) / 2 + 6, flow.y)
+    w.keep:Show()
+    flow.y = flow.y + 42
+  else
+    resize(w.keep, CONTENT, 36)
+    flow.put(w.keep, 36, 6)
+  end
+end
+
+function Panel.draw()
+  local pinned = ns.Pins.state()
+  -- Priced once, however often the panel is laid out again.
+  local P, result
+  if not pinned or pinned.pin.paused then P, result = ns.App.pricing(), ns.App.plays() end
+  local height
+  for try = 0, LEVELS do
+    level = try
+    content(pinned, P, result)
+    height = flow.y + PAD - 6
+    if height <= MAX_HEIGHT then break end
+  end
   window:SetHeight(height)
   window:SetScale(math.min(1, (UIParent:GetHeight() - 20) / height))
 end

@@ -2,9 +2,9 @@
 local Mock = {}
 
 local SERVICES = { "Events", "Items", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
-  "Merchant", "Dungeon", "DungeonRuns", "App" }
+  "Merchant", "Dungeon", "DungeonRuns", "App", "Pins" }
 local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session", "Runs",
-  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns" }
+  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns", "Pin" }
 
 local function install(m)
   local frames = {}
@@ -197,6 +197,7 @@ local function install(m)
   _G.GetInstanceInfo = function()
     return m.place.name, m.place.kind, 1, "Normal", 5, 0, false, m.place.id, 5
   end
+  _G.IsMouseButtonDown = function() return m.mouseDown == true end
   _G.UnitIsDeadOrGhost = function() return m.dead end
   _G.GetRepairAllCost = function() return m.repairCost, true end
   _G.GetNumGroupMembers = function() return m.group end

@@ -157,7 +157,7 @@ test("after buying reagent A the plan keeps its size and only asks for B", funct
   local p = w.ns.Deals.craft(P, r)
   eq({ p.qty, #p.buys, p.buys[1].itemID, p.buys[1].qty }, { 10, 1, 300, 10 })
   eq(total(p.sum), p.gain)
-  local kept = P:net(200, P:sell(200), 10)
+  local kept = P:net(200, P:sell(200), 10, true, 1)
   eq(kept > 0, true)
   eq(p.gain, P:net(100, P:sell(100), 10) - 10000 - kept)
 end)
@@ -221,7 +221,7 @@ test("an absurd listing does not raise what an owned reagent is worth", function
   local w = h.world()
   w.put(1, { tiers = { { 5000000, 1 } }, usual = 1000, qty = 1, days = 6, stack = 20 })
   eq(w.P:sell(1), nil)
-  eq(w.P:ownedValue(1, 2), w.P:net(1, 1000, 2))
+  eq(w.P:ownedValue(1, 2), w.P:net(1, 1000, 2, true, 1))
 end)
 
 local function withMoney(w, money, owned)
@@ -367,9 +367,9 @@ test("only a proven vendor price makes unsold goods worth something", function()
     w.put(1, { vendor = 1000, proven = proven, tiers = { { 2000, 10 } }, days = 6 })
     return w.P:net(1, 2000, 1), w.P:saleValue(1, 1)
   end
-  -- 75% of 1900, less the deposit of 200 on a quarter; proven adds a quarter of 1000.
-  eq({ net() }, { 1375, 1375 })
-  eq({ net(true) }, { 1625, 1625 })
+  -- 75% of 1900, less the deposit on a quarter: 600 when selling, 200 as a cost. Proven adds a quarter of 1000.
+  eq({ net() }, { 1275, 1375 })
+  eq({ net(true) }, { 1525, 1625 })
 end)
 
 local GOLD = 10000
@@ -543,4 +543,55 @@ test("the neutral auction house takes 15%", function()
   w.market.latest[1].tiers[2][1] = 20000
   local p = w.ns.Deals.flip(carrying(w, nil, { neutral = true }), 1)
   eq({ p.cut, p.sum[2].copper }, { 0.15, -30000 })
+end)
+
+test("the real deposit only ever makes buying more careful", function()
+  local w = h.world()
+  local seed = 7
+  local function random(n) seed = seed * 16807 % 2147483647 return seed % n + 1 end
+  local removed, planned = 0, 0
+  for _ = 1, 3000 do
+    local unit = 10 ^ (random(4) - 1) * random(90)
+    w.market.history, w.market.latest = {}, {}
+    w.put(1, { tiers = { { unit, random(20) }, { unit * 2, random(40) }, { unit * 3, 200 } }, usual = unit * 2, days = 6,
+      vendor = random(unit * 2) })
+    w.put(2, { tiers = { { math.ceil(unit / 2), random(20) }, { unit, random(40) } }, days = 6 })
+    local known = random(3) == 1 and random(unit) or nil
+    local function plans(plain)
+      local P = w.ns.Pricing.new({ market = w.market, items = w.items, day = h.DAY, now = h.NOW, owned = { [2] = 5 },
+        deposit = function() return known end })
+      if plain then
+        -- What was counted before: a fifth of the vendor price, and 1c at least.
+        P.net = function(self, id, price, qty, own, deposit)
+          return w.ns.Pricing.net(self, id, price, qty, own, deposit or math.max(1, (w.items[id].vendor or 0) * qty * 0.2))
+        end
+      end
+      return { w.ns.Deals.flip(P, 1) or { qty = 0, gain = 0 },
+        w.ns.Deals.craft(P, recipe(1, 1, { { 2, 1 } })) or { qty = 0, gain = 0 } }, P:ownedValue(2, 5)
+    end
+    local before, ownBefore = plans(true)
+    local after, ownAfter = plans(false)
+    eq(ownAfter, ownBefore)
+    for i, play in ipairs(before) do
+      assert(after[i].qty <= play.qty and after[i].gain <= play.gain, "more was suggested")
+      if play.qty > 0 then planned = planned + 1 end
+      if play.qty > 0 and after[i].qty == 0 then removed = removed + 1 end
+    end
+  end
+  if os.getenv("SHOW") then print("removed " .. removed .. " of " .. planned) end
+  assert(removed > 0 and removed < planned)
+end)
+
+test("the least deposit is paid once by a batch of cheap crafts, not by its first one", function()
+  local function craft(material, product, listed)
+    local w = h.world()
+    w.put(1, { tiers = { { material, 20000 } }, days = 6, vendor = 1 })
+    w.put(2, { tiers = { { product, listed } }, days = 6, vendor = 5 })
+    return w.ns.Deals.craft(w.P, recipe(1, 2, { { 1, 1 } }))
+  end
+  local p = craft(8, 30, 5000)
+  eq({ p.qty, total(p.sum) }, { 200, p.gain })
+  assert(p.gain >= 2500, "about 26s: " .. p.gain)
+  -- Too few sell to earn the deposit back.
+  eq(craft(8, 30, 20), nil)
 end)

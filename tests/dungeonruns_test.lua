@@ -1013,3 +1013,144 @@ test("a buyback with hidden gold raises no error", function()
   BuybackItem(1)
   eq(runs(ns)[1].items[30].sold, 0)
 end)
+
+local BAG = 33
+
+-- Three units of item 30 bought for 100 each, then three dropped in a run, with a plan pinned that sells item 30.
+local function mixed(saved)
+  local ns, m = mock.boot({ saved = saved })
+  item(m, 30, { vendor = 10, stack = 20 })
+  if saved then return ns, m end
+  ns.App.db.items[30] = { name = "Thing 30", stack = 20, bind = 0, vendor = 10, commodity = true }
+  m.bags[30] = 0
+  ns.Events.fire("BUY_DONE", 30, 3, 300)
+  m.bags[30] = 3
+  m.fire("BAG_UPDATE_DELAYED")
+  dropped(ns, m, 3)
+  m.bags[30] = 6
+  m.fire("BAG_UPDATE_DELAYED")
+  return ns, m
+end
+
+local function state(ns)
+  local paid, cost = 0, 0
+  for _, records in pairs(ns.App.char().holdings) do
+    local entry = records[30]
+    if entry then paid, cost = paid + entry.qty, cost + entry.qty * entry.unit end
+  end
+  local entry, total = runs(ns)[1].items[30], ns.App.char().profit.total
+  return { paid, cost, entry.sold or 0, entry.got or 0, total.qty or 0, total.cost or 0, total.got or 0 }
+end
+
+test("one vendor sale reaches the costs, the ledger, the proof, the run and the pin once, and a buyback undoes it", function()
+  local ns, m = mixed()
+  local before = state(ns)
+  eq(before, { 3, 300, 0, 0, 0, 0, 0 })
+  ns.App.char().pin = { v = 1, itemID = 30, qty = 6, units = 6, yield = 1, crafted = 0, listed = 0,
+    figures = { spend = 1, back = 2, profit = 1 }, got = { [30] = 6 }, manual = {},
+    materials = { { itemID = 30, need = 6, base = 0, buy = 6, vendor = 0 } } }
+  eq(ns.Pin.valid(ns.App.char().pin), true)
+  local seen
+  ns.Events.listen("VENDOR_SOLD", function() seen = ns.App.db.vendorSeen[30] end)
+  vendor(m, 30, 5, 50)
+  m.bags[30] = 1
+  m.fire("BAG_UPDATE_DELAYED")
+  eq(state(ns), { 0, 0, 2, 20, 3, 300, 30 })
+  eq({ seen, ns.App.db.vendorSold[30].t, ns.App.char().pin.listed }, { 10, m.now, 5 })
+  -- What the merchant list shows again is not a second sale.
+  m.fire("MERCHANT_UPDATE")
+  eq(state(ns), { 0, 0, 2, 20, 3, 300, 30 })
+
+  local purse = m.money
+  m.money = 49
+  BuybackItem(1)
+  eq({ state(ns), ns.App.char().pin.listed }, { { 0, 0, 2, 20, 3, 300, 30 }, 5 }, "refused")
+  m.money = purse
+  buyBack(m, 1)
+  eq(state(ns), before)
+  eq({ ns.App.char().pin.listed, ns.App.db.vendorSeen[30] }, { 0, 10 })
+end)
+
+test("of two sales at one price, a buyback undoes the same one in the ledger and the run", function()
+  local ns, m = mixed()
+  vendor(m, 30, 3, 30)
+  vendor(m, 30, 3, 30)
+  eq(state(ns), { 0, 0, 3, 30, 3, 300, 30 })
+  buyBack(m, 1)
+  -- The bought ones are back, so the run keeps its payment; selling them again credits no run twice.
+  eq(state(ns), { 3, 300, 3, 30, 0, 0, 0 })
+  m.bags[30] = 3
+  m.fire("BAG_UPDATE_DELAYED")
+  vendor(m, 30, 3, 30)
+  eq(state(ns), { 0, 0, 3, 30, 3, 300, 30 })
+end)
+
+test("a sale mail reaches the costs, the ledger, the lessons and the run once", function()
+  local ns, m = mixed()
+  m.inbox = { { name = "Thing 30", bid = 6000, count = 5, daysLeft = 29 } }
+  m.fire("MAIL_INBOX_UPDATE")
+  m.fire("MAIL_INBOX_UPDATE")
+  local sales = ns.DB.market(ns.App.db, ns.App.marketKey(true)).sales[30]
+  eq({ #sales, sales[1].count }, { 1, 5 })
+  eq(state(ns), { 0, 0, 2, 5995 * 2 / 5, 3, 300, 3597 })
+end)
+
+test("loot that is kept back, or set aside by a pin, still counts in the run and has no cost", function()
+  local function looted(prepare)
+    local ns, m = mock.boot()
+    item(m, 30, { vendor = 10, stack = 20 })
+    ns.App.db.vendorSeen[30], ns.App.db.vendorSold[30] = 10, { t = m.now, claim = 10 }
+    prepare(ns)
+    mines(m)
+    get(m, 30, 4)
+    m.bags[30] = 4
+    m.fire("BAG_UPDATE_DELAYED")
+    m.advance(1200)
+    ns.DungeonRuns.complete()
+    world(m)
+    local records = ns.App.char().holdings[ns.App.marketKey(true)]
+    eq(records and records[30], nil, "no cost")
+    return dungeon(ns).gold, ns
+  end
+  eq((looted(function() end)), 40)
+  eq((looted(function(ns) ns.App.char().keep = { gold = 5, items = { [30] = "all" } } end)), 40)
+  local gold, ns = looted(function(ns)
+    ns.App.char().pin = { v = 1, itemID = BAG, qty = 2, units = 2, yield = 1, crafted = 0, listed = 0, recipeID = 100,
+      figures = { spend = 1, back = 2, profit = 1 }, got = {}, manual = {},
+      materials = { { itemID = 30, need = 4, base = 0, buy = 4, vendor = 0 } } }
+  end)
+  eq({ gold, ns.Pins.keep().items[30] }, { 40, 4 })
+end)
+
+test("damaged runs are dropped at login, together with a damaged pin and kept items, and the rest stays", function()
+  local ns, m = mock.boot()
+  item(m, 30, { vendor = 10 })
+  dropped(ns, m, 3)
+  vendor(m, 30, 3, 30)
+  mines(m)
+  local db, char = ns.App.db, ns.App.char()
+  local good, open, keys = runs(ns)[1], runs(ns)[2], char.dungeons.keys
+  char.dungeons.runs = { good, 5, { state = "done" }, { start = 1, last = 1, coin = 0, size = 1, items = { [30] = 4 } },
+    { start = 1, last = 1, coin = "x", size = 1, items = {} }, [7] = open }
+  char.dungeons.vendor[2] = { id = 30 }
+  char.keep, char.pin = 5, { v = 1 }
+  db.dungeonBosses = { [36] = 7, [189] = { [1] = "Herod" } }
+  db.chars["Realm-Other"] = { realm = "Realm", faction = "Horde", professions = {}, recipes = {}, cooldowns = {},
+    dungeons = "x" }
+  db.chars["Realm-Third"] = { realm = "Realm", faction = "Horde", professions = {}, recipes = {}, cooldowns = {},
+    dungeons = { runs = 3 } }
+  ns, m = mock.boot({ saved = db })
+  char = ns.App.char()
+  eq({ #runs(ns), runs(ns)[1] == good, runs(ns)[2] == open }, { 2, true, true })
+  eq({ #char.dungeons.vendor, char.dungeons.keys, char.keep, char.pin }, { 1, keys })
+  eq(ns.App.db.dungeonBosses, { [189] = { [1] = "Herod" } })
+  eq({ db.chars["Realm-Other"].dungeons, db.chars["Realm-Third"].dungeons }, {})
+  mines(m)
+  eq(#ns.DungeonRuns.dungeons(), 1)
+
+  -- Without the counter, old credits could name a new run.
+  char.dungeons.keys, db.dungeonBosses = "x", 4
+  ns = mock.boot({ saved = db })
+  eq({ runs(ns)[1].key, ns.App.char().dungeons.vendor, #runs(ns) }, { nil, nil, 2 })
+  eq(ns.App.db.dungeonBosses, {})
+end)

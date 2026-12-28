@@ -122,11 +122,11 @@ function Deals.shop(P, needs)
   for _, itemID in ipairs(ns.Stats.sortedKeys(needs)) do
     local need = needs[itemID]
     local held = math.min(need, P:owned(itemID))
+    if need > held and P:holdsBack(itemID) then return nil end
+    basket.paidCost = basket.paidCost + P:paidValue(itemID)
     if held > 0 then
       basket.owned[#basket.owned + 1] = { itemID = itemID, qty = held }
       basket.ownedCost = basket.ownedCost + P:ownedValue(itemID, held)
-      local record = P.paid[itemID]
-      if record then basket.paidCost = basket.paidCost + record.unit * P:paidUnits(itemID, held) end
       need = need - held
     end
     local latest = P.market.latest[itemID]
@@ -230,6 +230,7 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
       sales = not fields.test }
   end
   fields.owned, fields.ownedCost, fields.vendorCost = basket.owned, basket.ownedCost, basket.vendorCost
+  fields.vendor = basket.vendor
   if fields.confidence == "vendor" and not fields.test and #basket.buys > 0 then
     fields.sure = PAID_BEFORE .. " The material listings may be gone."
   end
@@ -249,14 +250,16 @@ function Deals.craft(P, recipe, opts)
     if open < demand then why = why .. " What you already have or listed counts against it." end
   end
 
-  local crafts, basket, worth, limitWhy = batch(P, recipe, limit, why, function(n)
-    return P:net(itemID, unit, n * yield)
+  -- The least deposit is paid once, so the batch has to earn it and not the first craft.
+  local crafts, basket, _, limitWhy = batch(P, recipe, limit, why, function(n)
+    return P:net(itemID, unit, n * yield, false, P:stepDeposit(itemID, n * yield))
   end, function(n, cash, sunk)
     return P:fits(itemID, n * yield, cash, sunk, true)
   end)
   if crafts == 0 then return nil end
 
-  local sum = auctionSale(P, itemID, unit, crafts * yield)
+  local sum, worth = auctionSale(P, itemID, unit, crafts * yield)
+  if not Deals.pays(worth - basket.cost, basket.cost) then return nil end
   return craftPlay(P, recipe, "craft", crafts, basket, {
     gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy, cut = P.cut,
     reason = "Sells for about " .. money(unit) .. " each on the auction house.",
@@ -421,6 +424,170 @@ function Deals.vendorFlip(P, itemID)
       { label = "Purchase", copper = -cost } },
     buys = { { itemID = itemID, qty = qty, cost = cost, maxUnit = maxUnit } },
   })
+end
+
+local NO_LONGER = "At current prices this no longer pays."
+
+local function missingPrice(P, itemID)
+  return P:name(itemID) .. " cannot be priced now."
+end
+
+-- What the pinned plan can still do with what is held, without buying.
+local function craftable(pin, recipe, have)
+  local most = ns.Pin.left(pin)
+  local needs = needsFor(recipe, 1)
+  for itemID, per in pairs(needs) do most = math.min(most, math.floor(have(itemID) / per)) end
+  return most
+end
+
+-- What `units` bought now would be relisted at, as a flip prices them.
+local function relist(P, itemID, units, top)
+  local usual, latest = P:usual(itemID), P.market.latest[itemID]
+  if not usual or not P:sell(itemID) then return nil end
+  local unit = P:capped(itemID, usual.mid)
+  for _, tier in ipairs(latest.tiers) do
+    if tier[1] > top then return math.min(unit, tier[1]) end
+  end
+  if P:listed(itemID) > units then return top end
+  return unit
+end
+
+-- Why the player's own list stops a pinned plan from buying, or nil.
+local function onHold(P, pin)
+  local function hold(itemID)
+    return "You keep " .. P:name(itemID) .. " back, so this plan is on hold."
+  end
+  if P:keptByPlayer(pin.itemID) then return hold(pin.itemID) end
+  if not pin.recipeID then return nil end
+  for _, material in ipairs(pin.materials) do
+    local itemID = material.itemID
+    if P:holdsBack(itemID) and ns.Pin.needs(pin, material) > P:owned(itemID) then return hold(itemID) end
+  end
+end
+
+-- The most crafts up to `left` where each one past the `k` you can make now pays on its own, and their basket.
+local function paying(P, pin, recipe, k, stepWorth)
+  local crafts, basket = k, k > 0 and Deals.shop(P, needsFor(recipe, k)) or nil
+  for n = k + 1, ns.Pin.left(pin) do
+    local nextBasket = Deals.shop(P, needsFor(recipe, n))
+    if not nextBasket then break end
+    local added = nextBasket.cost - (basket and basket.cost or 0)
+    if not Deals.pays(stepWorth(n * pin.yield) - stepWorth((n - 1) * pin.yield) - added, added) then break end
+    crafts, basket = n, nextBasket
+  end
+  if crafts > k then return crafts, basket end
+end
+
+-- The most of `units` to resell where each further price step pays, its cost, dearest price and relisting price.
+local function payingSteps(P, pin, units, price)
+  local itemID, latest = pin.itemID, P.market.latest[pin.itemID]
+  local best, qty = nil, 0
+  for _, tier in ipairs(latest.tiers) do
+    qty = math.min(units, qty + tier[2])
+    local cost, _, top = ns.Ladder.take(latest.tiers, qty)
+    local unit = pin.toVendor and price or relist(P, itemID, qty, top)
+    if unit then
+      local gain = (pin.toVendor and price * qty or P:net(itemID, unit, qty)) - cost
+      if Deals.pays(gain, cost) and (not best or Deals.pays(gain - best.gain, cost - best.cost)) then
+        best = { qty = qty, cost = cost, gain = gain, top = top, unit = unit }
+      end
+    end
+    if qty == units then break end
+  end
+  return best
+end
+
+-- The play for what a pinned plan still has to buy, at today's prices and within today's limits. Without one, why
+-- not, and how many crafts what you hold makes.
+function Deals.pinned(P, pin, recipe, have)
+  local itemID = pin.itemID
+  local unit = not pin.toVendor and P:sell(itemID) or nil
+  local price = pin.toVendor and P:vendor(itemID) or nil
+  local bought = ns.Pin.bought(pin, have)
+  local k = recipe and craftable(pin, recipe, have) or nil
+  local function worth(units)
+    if pin.toVendor then return price * units end
+    return P:net(itemID, unit, units)
+  end
+  local function refuse(why)
+    if not bought then return nil, why, k end
+    if recipe and k > 0 then return nil, "Buying more does not pay now. Craft with what you have.", k end
+    return nil, "Buying more does not pay now. See the Sell tab.", 0
+  end
+
+  local held = onHold(P, pin)
+  if held then return nil, held, k end
+  local missing = 0
+  for _, material in ipairs(pin.materials) do missing = missing + ns.Pin.missing(pin, material, have) end
+  if missing == 0 then return nil, "Nothing left to buy. Tick this step.", k end
+
+  local priced = (price and price > 0) or unit ~= nil
+  local basket, units, crafts
+  if recipe then
+    local left = ns.Pin.left(pin)
+    local whole = Deals.shop(P, needsFor(recipe, left))
+    if not whole then return refuse("Not enough is listed to finish this now.") end
+    if not priced then return refuse(missingPrice(P, itemID)) end
+    local own = k > 0 and worth(k * pin.yield) - Deals.shop(P, needsFor(recipe, k)).cost or 0
+    local cash = whole.cost - whole.ownedCost
+    if not Deals.pays(worth(left * pin.yield) - whole.cost - math.max(0, own), cash > 0 and cash or whole.cost) then
+      return refuse(NO_LONGER)
+    end
+    -- As in a new plan, the least deposit is paid once, so the whole batch has to earn it and not the first craft.
+    crafts, basket = paying(P, pin, recipe, k, function(n)
+      if pin.toVendor or n == 0 then return worth(n) end
+      return P:net(itemID, unit, n, false, P:stepDeposit(itemID, n))
+    end)
+    if not crafts then return refuse(NO_LONGER) end
+    units = crafts * pin.yield
+    local paid = basket.cost - basket.ownedCost
+    if not Deals.pays(worth(units) - basket.cost - math.max(0, own), paid > 0 and paid or basket.cost) then
+      return refuse(NO_LONGER)
+    end
+  else
+    local latest = P.market.latest[itemID]
+    local cost, filled, top = ns.Ladder.take(latest and latest.tiers, missing)
+    if filled < missing then return refuse("Not enough is listed to finish this now.") end
+    if pin.kind == "flip" then unit = relist(P, itemID, missing, top) end
+    if not (price and price > 0 or unit) then return refuse(missingPrice(P, itemID)) end
+    if not Deals.pays(worth(missing) - cost, cost) then return refuse(NO_LONGER) end
+    local best = payingSteps(P, pin, missing, price)
+    if not best then return refuse(NO_LONGER) end
+    units = best.qty
+    unit = not pin.toVendor and best.unit or nil
+    basket = { cost = best.cost, vendorCost = 0, ownedCost = 0, paidCost = 0, vendor = {}, owned = {},
+      buys = { { itemID = itemID, qty = units, cost = best.cost, maxUnit = best.top } } }
+  end
+
+  local cash = basket.cost - basket.ownedCost
+  if cash > P:cash() then return refuse(ns.Keep.nothing(P.money, P.kept) or Deals.NO_GOLD) end
+  if pin.kind == "flip" and P:resalePaused(itemID) then return refuse(Deals.MOVED) end
+  local risk
+  if not pin.toVendor then
+    risk = { units = units, cash = cash, sunk = basket.paidCost, sales = true }
+    if not P:fits(itemID, units, cash, basket.paidCost, true) then return refuse(Deals.blocked(P, cash)) end
+  elseif not P:vendorProven(itemID) then
+    -- A vendor nobody has seen pay is a test, with the test's own limit.
+    risk = { units = units, cash = cash, sunk = basket.paidCost, sales = false }
+    if not testFits(P, itemID, units, cash, basket.paidCost) then return refuse(TEST_DEAR) end
+  end
+
+  local gain = worth(units) - basket.cost
+  local sum
+  if pin.toVendor then
+    sum = { vendorRow(P, itemID, price, worth(units)) }
+  else
+    sum = auctionSale(P, itemID, unit, units)
+  end
+  return {
+    id = "pin", kind = pin.kind, recipeID = pin.recipeID, itemID = itemID, qty = crafts or units,
+    gain = gain, cost = basket.cost, cash = cash, buys = basket.buys, vendor = basket.vendor,
+    owned = basket.owned, ownedCost = basket.ownedCost, vendorCost = basket.vendorCost, sum = sum, cut = P.cut,
+    confidence = pin.toVendor and "vendor" or P:confidence(itemID), seconds = 60, town = true,
+    risk = risk,
+    title = P:name(itemID), reason = "For your pinned plan.",
+    sure = Deals.sure(P, itemID, pin.toVendor and "vendor" or P:confidence(itemID)),
+  }, nil, k
 end
 
 -- What must be priced before buying for a play: what it buys, and what it sells at auction.

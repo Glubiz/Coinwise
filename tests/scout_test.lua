@@ -87,6 +87,21 @@ test("chain only when making the reagent beats buying it", function()
   eq({ f.itemID, f.title }, { 1, "Make Thing 2 yourself for Thing 1" })
 end)
 
+test("a chain of cheap crafts pays the least deposit once", function()
+  local function cheap(listed)
+    local w = h.world()
+    w.put(1, { tiers = { { 30, listed } }, days = 6 })
+    w.put(2, { tiers = { { 20, 20000 } } })
+    w.put(3, { tiers = { { 4, 20000 } } })
+    recipe(w, 10, 1, { { 2, 1 } })
+    recipe(w, 11, 2, { { 3, 2 } })
+    return ofKind(find(w), "chain")[1], w
+  end
+  local f, w = cheap(5000)
+  eq(f and { f.unit, f.gain }, { "for 200", w.P:net(1, 30, 200) - 200 * 8 })
+  eq(cheap(20), nil, "too few sell to earn it back")
+end)
+
 test("chain never goes in a circle", function()
   local w = chainWorld(100)
   w.recipes[11].reagents = { { 1, 1 } }
@@ -100,11 +115,11 @@ local function merchantWorld(price, days, stock)
 end
 
 test("merchant item must be below the value after the cut", function()
-  -- 20 units a day at 75% chance: net is 712.5 + nothing from a vendor, less the 1c minimum deposit.
-  -- 20 fetch 14249 after the cut, so 647 is the dearest price that still returns 10%.
-  local w, extra = merchantWorld(648, 6)
+  -- 20 units a day at 75% chance: net is 712.5 + nothing from a vendor, less the 1s minimum deposit.
+  -- 20 fetch 14225 after the cut, so 646 is the dearest price that still returns 10%.
+  local w, extra = merchantWorld(647, 6)
   eq(ofKind(find(w, extra), "merchant"), {})
-  w, extra = merchantWorld(647, 6)
+  w, extra = merchantWorld(646, 6)
   eq(#ofKind(find(w, extra), "merchant"), 1)
   w, extra = merchantWorld(100, 4)
   eq(ofKind(find(w, extra), "merchant"), {})
@@ -145,9 +160,9 @@ end)
 
 test("a 20s corpse outranks a merchant item earning 3s each with two in stock", function()
   local w, extra = mobWorld(2000)
-  -- 20 sell a day at 75%: 562c after the cut and the 1c deposit, so 262c buys leave 300c each.
+  -- 20 sell a day at 75%: 562c after the cut, less 12c for the 1s deposit, so 248c buys leave 300c each.
   w.put(2, { tiers = { { 789, 200 } }, days = 6 })
-  extra.merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [2] = { price = 261, stock = 2 } } } }
+  extra.merchants = { [3] = { name = "Ann", zone = "Durotar", items = { [2] = { price = 248, stock = 2 } } } }
   local finds = find(w, extra)
   eq({ finds[1].kind, finds[1].gain, finds[1].unit, finds[1].score }, { "mob", 2000, "per corpse", 200000 })
   eq({ finds[2].kind, finds[2].unit, finds[2].score }, { "merchant", "for 2", finds[2].gain })

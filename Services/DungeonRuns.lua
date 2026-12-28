@@ -515,21 +515,30 @@ end
 
 function Tracker.boughtBack(itemID, qty, price)
   local sales = store().vendor or {}
+  local found, credited
+  -- As in the ledger: a sale of just as many units comes first, then the one with the most bought units, which no
+  -- run dropped.
   for i = #sales, 1, -1 do
     local sale = sales[i]
-    if sale.id == itemID and sale.n >= qty and math.abs(sale.unit - price / qty) < 0.001 then
-      -- Units no run dropped are taken to come back first.
-      local credited = 0
-      for _, part in ipairs(sale.credits) do credited = credited + part.n end
-      local lists = allRuns()
-      lists[#lists + 1] = { removed and removed.run }
-      Runs.unsell(lists, itemID, sale.credits, math.max(0, credited - (sale.n - qty)), sale.unit)
-      sale.n = sale.n - qty
-      for _, missed in ipairs(removed and removed.missed or {}) do
-        if missed.credits == sale.credits then missed.n = math.min(missed.n, math.max(0, sale.n - credited)) end
+    if sale.id == itemID and sale.n >= qty and (not price or math.abs(sale.unit - price / qty) < 0.001) then
+      local units = 0
+      for _, part in ipairs(sale.credits) do units = units + part.n end
+      local best = found and sales[found]
+      local exact, before = sale.n == qty, best and best.n == qty
+      if not best or exact and not before or exact == before and units / sale.n < credited / best.n then
+        found, credited = i, units
       end
-      if sale.n == 0 then table.remove(sales, i) end
-      return changed()
     end
   end
+  if not found then return end
+  local sale, lists = sales[found], allRuns()
+  lists[#lists + 1] = { removed and removed.run }
+  -- Units no run dropped are taken to come back first.
+  Runs.unsell(lists, itemID, sale.credits, math.max(0, credited - (sale.n - qty)), sale.unit)
+  sale.n = sale.n - qty
+  for _, missed in ipairs(removed and removed.missed or {}) do
+    if missed.credits == sale.credits then missed.n = math.min(missed.n, math.max(0, sale.n - credited)) end
+  end
+  if sale.n == 0 then table.remove(sales, found) end
+  changed()
 end

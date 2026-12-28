@@ -179,8 +179,13 @@ local function buildBuy(page, width, height, redraw)
     w.tiers[i] = tier
   end
   w.limit = Theme.text(panel, 15, "secondary", detail, true)
-  w.planTitle = Theme.text(panel, 16, "text", detail)
+  w.planTitle = Theme.text(panel, 16, "text", detail - 150)
   w.planTitle:SetText("The whole plan")
+  w.pin = Theme.button(panel, 140, 24, "control", "Pin this plan", function()
+    ns.Pins.pin(w.current.play)
+    w.message = "Pinned. Its steps are in the panel."
+    request()
+  end)
   w.figures = Theme.figuresCard(panel, detail)
   w.note = Theme.text(panel, 15, "secondary", detail, true)
   w.sure = Theme.text(panel, 16, "text", detail, true)
@@ -204,7 +209,20 @@ end
 local function buyItems(P, result)
   local items, counted, summed, used = {}, {}, {}, {}
   local spend, make, risked = 0, 0, 0
+  -- The pinned plan's purchases come first, and no other plan asks for the same item.
+  local state, pinned = ns.Pins.state(), {}
+  local own = state and not state.pin.paused and state.play
+  for _, buy in ipairs(own and own.buys or {}) do
+    items[#items + 1] = { key = "pin:" .. buy.itemID, play = own,
+      buy = { itemID = buy.itemID, qty = buy.qty, cost = buy.cost, maxUnit = buy.maxUnit, play = own },
+      name = Theme.name(P, buy.itemID), purpose = "Your pinned plan" }
+    counted[buy.itemID], pinned[buy.itemID] = true, true
+  end
+  local others = {}
   for _, buy in ipairs(ns.Ranker.buys(result)) do
+    if not pinned[buy.itemID] then others[#others + 1] = buy end
+  end
+  for _, buy in ipairs(others) do
     local play = buy.play
     items[#items + 1] = { key = play.id .. ":" .. buy.itemID, buy = buy, play = play,
       name = Theme.name(P, buy.itemID), purpose = purpose(P, play) }
@@ -414,6 +432,8 @@ local function drawDetail(P, item)
     "No history yet")
   flow.put(w.listed, w.listed:GetHeight(), 8)
   flow.put(w.limit, w.limit:GetStringHeight(), 10)
+  Theme.place(w.pin, w.detail, w.detail:GetWidth() - 140, flow.y - 3)
+  w.pin:SetShown(play.id ~= "pin")
   flow.put(w.planTitle, 18, 6)
   flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
   flow.say(w.note, note)

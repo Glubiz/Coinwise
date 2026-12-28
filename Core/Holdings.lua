@@ -271,22 +271,21 @@ function Holdings.vendored(markets, itemID, qty, proceeds)
   return units, spent, got
 end
 
--- Bought back from a vendor: the cost returns with the goods, and is the answer.
-function Holdings.boughtBack(markets, itemID, qty)
-  local returned = 0
+-- Bought back from a vendor: `units` of the `qty` were paid for, and what they `cost` returns with them.
+function Holdings.boughtBack(markets, itemID, qty, units, cost, now)
+  for _, records in pairs(markets) do credit(records, itemID, qty, now) end
   for _, records in pairs(markets) do
     local entry = records[itemID]
-    local back = entry and math.min(qty, entry.sold or 0) or 0
+    local back = entry and math.min(units, entry.sold or 0) or 0
     if back > 0 then
-      local cost = (entry.soldCost or 0) * back / entry.sold
+      local part = cost * back / units
       entry.proceeds = math.floor((entry.proceeds or 0) * (entry.sold - back) / entry.sold)
-      entry.sold, entry.soldCost = entry.sold - back, (entry.soldCost or 0) - cost
-      addPaid(entry, back, cost)
-      qty, returned = qty - back, returned + cost
+      entry.sold, entry.soldCost = entry.sold - back, math.max(0, (entry.soldCost or 0) - part)
+      addPaid(entry, back, part)
+      units, cost = units - back, cost - part
     end
-    if qty == 0 then break end
+    if units == 0 then break end
   end
-  return returned
 end
 
 -- kind is "expired" or "cancelled": the goods come back by mail.

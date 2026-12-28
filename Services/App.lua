@@ -15,6 +15,8 @@ local posts = {}
 local merchantBuys = {}
 -- Reagents crafted away that the bag counts may not show yet.
 local used = {}
+-- The third auction length, 48 hours (as in retail, unverified in game).
+local LONGEST = 3
 local MERCHANT_SECONDS = 10
 local MONEY_SECONDS = 5
 -- The game removes goods and reports why in no fixed order, so a paid record waits before it shrinks.
@@ -64,6 +66,12 @@ local function inMail(itemID)
   return total
 end
 
+App.inMail = inMail
+
+function App.count(itemID)
+  return carried(itemID) + inMail(itemID)
+end
+
 local function holdings(key)
   local all = App.char().holdings
   all[key] = all[key] or {}
@@ -93,12 +101,26 @@ local function lessons()
   return ns.DB.market(App.db, App.marketKey(true))
 end
 
-function App.pricing()
+-- The deposit of one unit, or nil when the client does not tell.
+local function depositOf(ask, item, duration, qty)
+  if not ask then return nil end
+  local ok, total = pcall(ask, item, duration, qty)
+  return ok and total and total / qty or nil
+end
+
+local function longDeposit(itemID, qty)
+  return depositOf(C_AuctionHouse.CalculateCommodityDeposit, itemID, LONGEST, qty)
+end
+
+-- `own` prices the pinned plan itself; everything else leaves its goods alone.
+function App.pricing(own)
+  local keep = App.char().keep
+  if not own then keep = ns.Pins.keep() end
   local key, all = App.marketKey(), App.char().holdings
   return ns.Pricing.new({ market = ns.DB.market(App.db, key), lessons = lessons(), items = App.db.items,
     day = App.day(), now = time(), owned = owned, paid = ns.Holdings.merged(all, time()),
     invested = ns.Holdings.invested(all, time()),
-    money = GetMoney(), keep = App.char().keep,
+    money = GetMoney(), keep = keep, mine = App.char().keep or {}, deposit = longDeposit,
     vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold, unpriced = ns.Items.unpriced, neutral = key:find("Blackwater$") ~= nil })
 end
 
@@ -106,7 +128,7 @@ end
 function App.cooldowns(current)
   local P = ns.Pricing.new({ market = ns.DB.market(App.db, App.marketKey(true)), items = App.db.items,
     day = App.day(), now = time(), vendorSeen = App.db.vendorSeen, vendorSold = App.db.vendorSold,
-    unpriced = ns.Items.unpriced })
+    unpriced = ns.Items.unpriced, deposit = longDeposit })
   return ns.Cooldowns.ready({ P = P, chars = App.db.chars, now = time(), realm = GetRealmName(),
     faction = UnitFactionGroup("player"), current = current and GetRealmName() .. "-" .. UnitName("player") })
 end
@@ -131,7 +153,8 @@ function App.plays(mode, minutes)
   local request = GetTime() .. mode .. ":" .. minutes
   if plannedFor == request then return planned end
   local ctx = App.context(minutes)
-  planned = ns.Ranker.plays({ P = App.pricing(), char = App.char(), farms = farms(), ownFarms = App.db.farms,
+  local pin = ns.Pins.get()
+  planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = farms(), ownFarms = App.db.farms,
     mode = mode, minutes = ctx.minutes, ctx = ctx, now = time() })
   plannedFor = request
   return planned
@@ -143,8 +166,8 @@ function App.discoveries()
     observed = App.db.observed, farms = farms() })
 end
 
--- What you hold or have listed in this market, with advice. Bound copies in the bags cannot be sold.
-function App.goods()
+-- What the Sell advice is worked out from. Bound copies in the bags cannot be sold.
+local function saleArgs()
   local bound, char = {}, App.char()
   for bag = 0, 5 do
     for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -152,8 +175,19 @@ function App.goods()
       if info and info.isBound then bound[info.itemID] = (bound[info.itemID] or 0) + (info.stackCount or 1) end
     end
   end
-  return ns.Seller.list(App.pricing(), { holdings = char.holdings, key = App.marketKey(), log = char.profit,
-    now = time(), count = function(itemID) return math.max(0, carried(itemID) - (bound[itemID] or 0)) end })
+  return { holdings = char.holdings, key = App.marketKey(), log = char.profit,
+    now = time(), count = function(itemID) return math.max(0, carried(itemID) - (bound[itemID] or 0)) end }
+end
+
+-- What you hold or have listed in this market, with advice.
+function App.goods()
+  return ns.Seller.list(App.pricing(), saleArgs())
+end
+
+-- The same advice for the pinned product, as if the pin had set none aside; and the pricing it came from.
+function App.sale(itemID)
+  local P = App.pricing(true)
+  return ns.Seller.item(P, itemID, saleArgs()), P
 end
 
 local function reminderText(P, itemID, reminder)
@@ -256,6 +290,7 @@ end
 local function listed(auction, qty)
   ns.Holdings.post(holdings(auction.key), auction.itemID, auction.before, qty, time())
   ns.Ledger.post(App.char().profit, auction.itemID, auction.key, qty, auction.price, auction.deposit, time())
+  ns.Events.fire("LISTED", auction.itemID, qty)
 end
 
 local function trim()
@@ -272,8 +307,18 @@ local function trim()
   return match() or gone
 end
 
+-- Carried, in the mail or listed anywhere.
+local function held(itemID)
+  local total = carried(itemID) + inMail(itemID)
+  for _, records in pairs(App.char().holdings) do
+    total = total + (records[itemID] and records[itemID].listed or 0)
+  end
+  return total
+end
+
 local function record(itemID, qty, total)
   trim()
+  ns.Ledger.restock(App.char().profit, itemID, held(itemID), qty)
   ns.Holdings.buy(holdings(App.marketKey()), itemID, qty, total, carried(itemID), time())
   counts[itemID] = nil
   forget()
@@ -359,13 +404,17 @@ ns.Events.listen("AUCTION_SOLD", function(itemID, qty, proceeds, gross)
   local paid, cost = ns.Holdings.sale(App.char().holdings, listedIn(itemID), itemID, qty, proceeds, time())
   ns.Ledger.sale(log, App.day(), itemID, qty, paid, cost, proceeds, unit)
   ns.DungeonRuns.auctioned(itemID, qty, paid, proceeds)
+  if held(itemID) == 0 then ns.Ledger.forgetLost(log, itemID) end
   forget()
 end)
 
 ns.Events.listen("AUCTION_RETURNED", function(itemID, qty, kind)
   ns.Holdings.returned(listedIn(itemID), itemID, qty, kind, carried(itemID), time())
-  ns.Ledger.returned(App.char().profit, App.day(), itemID, qty, time())
-  ns.Ledger.miss(lessons(), itemID, qty, time())
+  local log = App.char().profit
+  local lost, unknown = ns.Ledger.returned(log, App.day(), itemID, qty, time())
+  if unknown > 0 then lost = lost + App.pricing():deposit(itemID, unknown) end
+  ns.Ledger.lose(log, itemID, lost, held(itemID), kind == "cancelled" and qty or 0, time())
+  if kind == "expired" then ns.Ledger.miss(lessons(), itemID, qty, time()) end
   match()
   counts[itemID] = nil
   forget()
@@ -379,17 +428,11 @@ ns.Events.listen("VENDOR_SOLD", function(itemID, qty, proceeds)
 end)
 
 ns.Events.listen("VENDOR_RETURNED", function(itemID, qty, price)
-  local cost = ns.Holdings.boughtBack(App.char().holdings, itemID, qty)
-  ns.Ledger.boughtBack(App.char().profit, itemID, qty, cost)
+  local units, cost = ns.Ledger.boughtBack(App.char().profit, itemID, qty)
+  ns.Holdings.boughtBack(App.char().holdings, itemID, qty, units, cost, time())
   ns.DungeonRuns.boughtBack(itemID, qty, price)
   forget()
 end)
-
--- The deposit of one unit, or nil when the client does not tell.
-local function depositOf(ask, item, duration, qty)
-  local total = ask and ask(item, duration, qty)
-  return total and total / qty or nil
-end
 
 local function dropFailedPosts()
   for i = #posts, 1, -1 do
@@ -462,6 +505,7 @@ ns.Events.on("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
   if ns.Events.secret(unit) or unit ~= "player" or ns.Events.secret(spellID) then return end
   local recipe = App.char().recipes[spellID]
   if not recipe then return end
+  ns.Ledger.restock(App.char().profit, recipe.itemID, held(recipe.itemID), recipe.min or 1)
   ns.Holdings.craft(App.char().holdings, holdings(App.marketKey()), recipe,
     function(itemID) return carried(itemID) - (used[itemID] or 0) end, time())
   for _, reagent in ipairs(recipe.reagents) do used[reagent[1]] = (used[reagent[1]] or 0) + reagent[2] end
@@ -484,6 +528,7 @@ local function confirmMerchantBuys()
     if not paid and GetTime() - buy.t <= MERCHANT_SECONDS then return end
     table.remove(merchantBuys, 1)
     if paid then
+      ns.Ledger.restock(App.char().profit, buy.itemID, held(buy.itemID), buy.qty)
       ns.Holdings.add(holdings(App.marketKey()), buy.itemID, buy.qty, buy.cost, time())
       for _, later in ipairs(merchantBuys) do later.money = later.money - buy.cost end
       forget()

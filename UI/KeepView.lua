@@ -9,6 +9,8 @@ local CONTENT = WIDTH - 2 * PAD
 local ROWS, ROW_HEIGHT, LIST_TOP = 6, 59, 264
 
 local window, request
+-- How long after the last key the typed gold counts, as a click outside need not leave the box.
+local TYPED_SECONDS = 2
 local w = { rows = {} }
 local offset = 0
 
@@ -24,7 +26,8 @@ local function changed()
   ns.Events.fire("DATA_CHANGED")
 end
 
-local function box(parent, width, onType)
+-- `onType` follows each keystroke; `onDone` only takes the text when the box is left.
+local function box(parent, width, onType, onDone)
   local edit = CreateFrame("EditBox", nil, parent)
   edit:SetSize(width, 44)
   Theme.surface(edit, "window", "edge")
@@ -35,12 +38,13 @@ local function box(parent, width, onType)
   edit:SetAutoFocus(false)
   edit:SetMaxLetters(9)
   edit:SetScript("OnTextChanged", function(self, typed)
-    if typed then onType(self, self:GetText() or "") end
+    if typed and onType then onType(self, self:GetText() or "") end
   end)
   edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
   -- Shows the stored amount again, in case what was typed did not count.
   edit:SetScript("OnEditFocusLost", function(self)
     self:HighlightText(0, 0)
+    if onDone then onDone(self:GetText() or "") end
     request()
   end)
   edit:SetScript("OnEnterPressed", edit.ClearFocus)
@@ -170,12 +174,21 @@ local function build()
   local label = Theme.text(w.card, 16, "text", 180)
   label:SetText("Always keep")
   Theme.place(label, w.card, 14, 25)
-  w.gold = box(w.card, 96, function(_, text)
-    local copper = ns.Keep.parseGold(text)
-    if not copper then return end
+  -- An empty box keeps the old amount.
+  local function apply(text)
+    local copper = text:match("%d") and ns.Keep.parseGold(text)
+    if not copper or copper == ns.Keep.gold(keep()) then return end
     keep().gold = copper
     changed()
-  end)
+  end
+  local keys = 0
+  w.gold = box(w.card, 96, function(self)
+    keys = keys + 1
+    local last = keys
+    C_Timer.After(TYPED_SECONDS, function()
+      if last == keys then apply(self:GetText() or "") end
+    end)
+  end, apply)
   Theme.place(w.gold, w.card, CONTENT - 138, 12)
   local coin = w.card:CreateTexture(nil, "ARTWORK")
   coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")

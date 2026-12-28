@@ -83,15 +83,18 @@ end
 function Professions.craft(recipeID, n)
   local recipe = ns.App.char().recipes[recipeID]
   if not recipe then return false, "Open your profession window once so Coinwise can read the recipe." end
-  if openName ~= recipe.profession then
-    return false, "Open " .. recipe.profession .. " first, then press craft again."
-  end
+  -- The pinned recipe may use what was bought for it.
+  local pin = ns.Pins.get()
   local keep = ns.App.char().keep
+  if not pin or pin.recipeID ~= recipeID then keep = ns.Pins.keep() end
   for _, reagent in ipairs(recipe.reagents) do
     local kept = ns.Keep.units(keep, reagent[1])
     if kept > 0 and C_Item.GetItemCount(reagent[1]) - kept < reagent[2] * n then
-      return false, "That would use items you keep back."
+      return false, "That would use items you keep back or pinned."
     end
+  end
+  if openName ~= recipe.profession then
+    return false, "Open " .. recipe.profession .. " first, then press craft again."
   end
   C_TradeSkillUI.CraftRecipe(recipeID, n)
   return true

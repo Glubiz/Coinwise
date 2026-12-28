@@ -10,6 +10,7 @@ local w = {}
 
 local function build()
   window = Theme.window("CoinwiseTracker", 552, 80, "tracker", { "TOP", 0, -120 })
+  Bar.window = window
   w.icon = Theme.icon(window, 44)
   Theme.place(w.icon, window, 14, 18)
   w.gph = Theme.text(window, 20, "profit", 124)
