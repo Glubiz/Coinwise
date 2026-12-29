@@ -1,0 +1,65 @@
+## Interface: 16001
+## Title: Coinwise
+## Notes: Ranks auction house plays, crafts and farms by estimated gold per hour.
+## Author: Glubiz
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## SavedVariables: CoinwiseDB
+## AddonCompartmentFunc: Coinwise_OnAddonCompartmentClick
+
+Core\Stats.lua
+Core\Format.lua
+Core\Ladder.lua
+Core\Keep.lua
+Core\History.lua
+Core\Patterns.lua
+Core\DB.lua
+Core\Holdings.lua
+Core\Ledger.lua
+Core\Pricing.lua
+Core\Deals.lua
+Core\Farms.lua
+Core\Session.lua
+Core\Runs.lua
+Core\Ranker.lua
+Core\Scout.lua
+Core\Seller.lua
+Core\Cooldowns.lua
+Core\Pin.lua
+Core\Trades.lua
+
+Data\VendorGoods.lua
+Data\VendorRefused.lua
+Data\Farms.lua
+
+Services\Events.lua
+Services\Items.lua
+Services\ScanLog.lua
+Services\Scanner.lua
+Services\Buyer.lua
+Services\Professions.lua
+Services\Mail.lua
+Services\LootTracker.lua
+Services\Merchant.lua
+Services\Waypoint.lua
+Services\Dungeon.lua
+Services\DungeonRuns.lua
+Services\DungeonLog.lua
+Services\App.lua
+Services\Pins.lua
+
+UI\Theme.lua
+UI\Panel.lua
+UI\PinView.lua
+UI\MinimapButton.lua
+UI\AuctionView.lua
+UI\BuyView.lua
+UI\PriceView.lua
+UI\DiscoveryView.lua
+UI\SellView.lua
+UI\ProfitView.lua
+UI\KeepView.lua
+UI\TrackerBar.lua
+UI\DungeonBar.lua
+UI\DungeonView.lua
+UI\ProfessionsView.lua
