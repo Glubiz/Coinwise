@@ -49,7 +49,8 @@ function Ledger.plan(log, play, units, part, now)
   -- A test may earn nothing, so nothing is expected of it.
   if play.test or units <= 0 then return end
   local auction = play.confidence ~= "vendor" and play.confidence ~= "listing"
-  local unit = auction and play.sum[1].copper / units or nil
+  -- A craft beyond demand names its price: not every unit is in its sum.
+  local unit = auction and (play.unit or play.sum[1].copper / units) or nil
   for i = #log.plans, 1, -1 do
     local plan = log.plans[i]
     local same = plan.itemID == play.itemID and plan.recipeID == play.recipeID

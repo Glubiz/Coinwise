@@ -57,9 +57,12 @@ function View.build(parent, contentWidth, report)
   w.profit = Theme.button(window, width, 44, "accent", "Show Profit", toProfit)
   w.unpin = Theme.button(window, 90, 32, "plain", "Unpin", ns.Pins.unpin)
   w.pause = Theme.button(window, 90, 32, "plain", "Pause", function() ns.Pins.pause(true) end)
+  -- The panel's own row with these two is not drawn while a plan is pinned.
+  w.keep = Theme.button(window, 100, 32, "plain", "Keep back", function() ns.KeepView.toggle() end)
+  w.professions = Theme.button(window, 104, 32, "plain", "Professions", function() ns.ProfessionsView.toggle() end)
   w.foot = Theme.text(window, 15, "secondary", width, true)
   w.foot:SetText("Prices are checked again before you buy anything.")
-  content = { w.heading, w.head, w.figures, w.sure, w.warn, w.done, w.profit, w.unpin, w.pause, w.foot }
+  content = { w.heading, w.head, w.figures, w.sure, w.warn, w.done, w.profit, w.unpin, w.pause, w.keep, w.professions, w.foot }
 end
 
 function View.hide()
@@ -210,11 +213,20 @@ local function drawStep(frame, P, state, step)
   flow.put(frame, height, current and 4 or 0)
 end
 
+-- Between Unpin and Pause, so that they take no height of their own.
+local function links(y)
+  Theme.place(w.keep, window, 102, y)
+  w.keep:Show()
+  Theme.place(w.professions, window, 206, y)
+  w.professions:Show()
+end
+
 -- All that is left of a plan that cannot be worked out.
 function View.broken(panelFlow)
   panelFlow.say(w.warn, "Your pinned plan cannot be shown.", 8)
   Theme.place(w.unpin, window, 6, panelFlow.y + 4)
   w.unpin:Show()
+  links(panelFlow.y + 4)
   panelFlow.y = panelFlow.y + 40
 end
 
@@ -233,6 +245,8 @@ function View.draw(panelFlow, state)
   if not state.current then
     flow.say(w.done, "Done. See how it went in Profit.", 10)
     flow.put(w.profit, 44, 6)
+    links(flow.y)
+    flow.y = flow.y + 32
     return
   end
   local unconfirmed = pin.toVendor and not P:vendorProven(pin.itemID) and "The vendor price is not confirmed."
@@ -245,6 +259,7 @@ function View.draw(panelFlow, state)
   w.unpin:Show()
   Theme.place(w.pause, window, width - 60, flow.y + 4)
   w.pause:Show()
+  links(flow.y + 4)
   flow.y = flow.y + 40
   flow.say(w.foot, w.foot:GetText(), 6)
 end

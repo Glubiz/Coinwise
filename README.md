@@ -18,13 +18,15 @@ own farms by estimated gold per hour, from the prices you scan yourself.
   place, its row says what others report an hour, or what was estimated where nobody timed it, and which of your
   professions use the loot. Elite places for a group say so.
 - A dungeon with 3 finished runs of your own stands among your farms in the Farming view, and opens **Dungeon runs**.
+  It is shown only to a character who has finished it.
 - **Dungeons** in the panel's Farming view: average gold and time per run and gold per hour for each dungeon. A run
   starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
 - **Professions** in the panel: every profession the character has, best first, with up to four plays each. Crafts
   come from the same plan as the panel, with the same amounts and limits; gathering professions get their farms.
   **Show plan** opens the play where it already is, **Pin** pins one the panel has no page for, and **Map** marks a
   farm. **Nearly pays** names up to two crafts that would pay if their main material fell, by 30% at most. It works
-  away from the auction house.
+  away from the auction house,
+  and a pinned plan has its own link to it, and to **Keep back**.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
   you keep is not bought while you hold no more than that. Keeping more applies as you type; keeping less on Enter,
   Done or leaving the box. Escape brings the old amount back.
@@ -60,7 +62,9 @@ why a scan is slow.
   for the item in the last 7 days, at the price the game still shows.
 - Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
   vendor price at most 1%. Up to six tests are shown, and no more than the unsold goods limit below leaves room for.
-- A recipe that makes more than usually sells in a day is offered as one craft, while you hold none of the product.
+- A recipe that makes more than usually sells in a day is offered as one craft, while you hold none of the product,
+  and as the only play of that product. Only what about two days of demand take in counts as income, so it has to
+  earn 10% on that against everything it costs.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
 - Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted.

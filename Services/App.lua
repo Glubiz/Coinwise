@@ -137,7 +137,7 @@ function App.context(minutes)
   local char = App.char()
   local place = ns.Waypoint.here()
   return { level = char.level, professions = char.professions, skillLines = char.skillLines, zone = place and place.zone,
-    minutes = minutes or App.db.settings.minutes }
+    faction = char.faction, minutes = minutes or App.db.settings.minutes }
 end
 
 function App.farms()
@@ -156,7 +156,7 @@ function App.plays(mode, minutes)
   local pin = ns.Pins.get()
   planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = App.farms(), ownFarms = App.db.farms,
     mode = mode, minutes = ctx.minutes, ctx = ctx, now = time(),
-    dungeons = mode ~= "town" and ns.DungeonRuns.dungeons() or nil })
+    dungeons = mode ~= "town" and ns.DungeonRuns.ownDungeons() or nil })
   plannedFor = request
   return planned
 end
@@ -275,7 +275,10 @@ end
 
 -- Gives back what was unexplained and can now be seen.
 local function match()
-  return ns.Holdings.match(App.char().holdings, holdings(App.marketKey()), App.char().recipes, carried, time())
+  -- Using the Salt Shaker is no recipe, so it is matched like a craft that was never announced.
+  local recipes = { [0] = ns.Cooldowns.SALT }
+  for id, recipe in pairs(App.char().recipes) do recipes[id] = recipe end
+  return ns.Holdings.match(App.char().holdings, holdings(App.marketKey()), recipes, carried, time())
 end
 
 -- Just after login the counts may all read as nothing before the bags are loaded.

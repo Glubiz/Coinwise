@@ -73,6 +73,13 @@ local function entries(args, name, line)
   return own
 end
 
+-- True when the plan leaves out a cooldown of the profession because it could not be read.
+local function hiddenCooldown(args, name)
+  for _, recipe in pairs(args.char.recipes) do
+    if recipe.profession == name and ns.Cooldowns.has(recipe) and ns.Cooldowns.unread(recipe) then return true end
+  end
+end
+
 -- The one line a profession is ranked and summed up by.
 local function sum(trade)
   local best = trade.entries[1]
@@ -81,7 +88,7 @@ local function sum(trade)
   if best and best.test then return "places", 0 end
   if best and best.value then return "own", best.value end
   if best and best.farm.reported then return "told", best.farm.reported.low * 10000 end
-  if trade.unread then return "unread", 0 end
+  if trade.unread or trade.cooldown then return "unread", 0 end
   if best then return "places", 0 end
   return "nothing", 0
 end
@@ -94,7 +101,7 @@ function Trades.list(args)
     local line = lines[name] or ns.Farms.line(name)
     local trade = { key = name, name = name, rank = char.professions[name],
       icon = (char.skillIcons or {})[name], unread = args.unread and args.unread[name] or nil,
-      entries = entries(args, name, line) }
+      cooldown = hiddenCooldown(args, name), entries = entries(args, name, line) }
     trade.status, trade.value = sum(trade)
     list[#list + 1] = trade
   end
@@ -164,7 +171,7 @@ end
 function Trades.nearly(P, recipes, pinned, opts)
   local found = {}
   for _, recipe in ipairs(recipes) do
-    local pays = recipe.cooldown or recipe.itemID == pinned or ns.Deals.craft(P, recipe, opts)
+    local pays = ns.Cooldowns.has(recipe) or recipe.itemID == pinned or ns.Deals.craft(P, recipe, opts)
       or ns.Deals.craftVendor(P, recipe, opts)
     local near = not pays and nearPrice(P, recipe, opts)
     if near then found[#found + 1] = near end

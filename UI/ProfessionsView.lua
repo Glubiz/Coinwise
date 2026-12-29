@@ -28,7 +28,7 @@ local function summary(trade)
     local reported = best.farm.reported
     return reportedAmount(reported) .. (reported.estimated and ", estimated" or ", reported"), true
   end
-  if trade.status == "unread" then return "Not read yet" end
+  if trade.status == "unread" then return trade.unread and "Not read yet" or "Cooldown not read" end
   if trade.status == "places" then return best.test and "A test to try" or "Places to try" end
   if trade.status == "nothing" then return scanned and "Nothing pays today" or "No scan yet" end
   if best.pin then return "Pinned plan" end
@@ -162,6 +162,8 @@ local function reason(P, entry)
   if entry.alternative then return "Another plan uses this too. Do only one." end
   if Theme.unconfirmed(P, play) then return "The vendor price is not confirmed." end
   if play.kind == "cooldown" then return "Ready now." end
+  -- A craft beyond demand says how little of it sells.
+  if play.under then return play.limitWhy end
   if play.kind == "craftvendor" then return "A vendor pays more than it costs." end
   if play.sure == ns.Deals.MOVED then return play.sure end
   return "Sells for about " .. Theme.money(P:sell(play.itemID)) .. " each."
@@ -262,7 +264,7 @@ local function nearly(P, trade)
 end
 
 local function subtitle(trade)
-  if trade.status == "unread" then return "Recipes not read yet" end
+  if trade.status == "unread" then return trade.unread and "Recipes not read yet" or "Cooldown not read yet" end
   if trade.status == "nothing" then return scanned and "Nothing pays today" or "No scan yet" end
   return "Best plays now"
 end
@@ -271,6 +273,7 @@ end
 local function advice(trade, old)
   if trade.unread then return "Open " .. trade.name .. " once so Coinwise can read your recipes." end
   if not scanned then return "Scan at the auction house first.", true end
+  if trade.status == "unread" then return "Open " .. trade.name .. " once so Coinwise can read its cooldowns." end
   if trade.status == "nothing" then return "Scan again later.", true end
   if old then return "These prices are old.", true end
 end

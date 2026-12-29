@@ -280,6 +280,20 @@ function Tracker.dungeons()
     chars = characters() })
 end
 
+-- The dungeons this character has finished a run of: the only ones the panel suggests to them.
+function Tracker.ownDungeons()
+  local mine, result = store().runs, {}
+  for _, group in ipairs(Tracker.dungeons()) do
+    for _, entry in ipairs(group.runs) do
+      if entry.list == mine and entry.run.state == "done" then
+        result[#result + 1] = group
+        break
+      end
+    end
+  end
+  return result
+end
+
 -- Full names of looted gear that differ from the item's own, to its item ID.
 function Tracker.names()
   local names = {}

@@ -204,3 +204,20 @@ test("the farms of one profession: measured ones by gold an hour, then the rest 
   eq({ list[1].play.gph > list[2].play.gph, list[3].play }, { true, nil })
   eq(Farms.forSkill(pricing({}), farms, {}, { level = 60 }, 393), {})
 end)
+
+test("a gathering farm that needs kills follows the mob level rule", function()
+  local farms = { place("nodes", "mine", { min = 57, max = 60 }), place("kills", "mine", { min = 57, max = 60, kills = true }),
+    place("giants", "mine", { min = 58, max = 60, kills = true, elite = true, group = true }) }
+  local function at(level) return keys(Farms.candidates(farms, { level = level, professions = { Mining = 100 } })) end
+  eq(at(53), { "nodes" })
+  eq(at(58), { "nodes" })
+  eq(at(59), { "nodes", "kills", "giants" })
+end)
+
+test("a farm in one side's home zones is left out for the other side only", function()
+  local farms = { place("horde", "mob", { faction = "Horde" }), place("alliance", "mob", { faction = "Alliance" }),
+    place("both", "mob") }
+  eq(keys(Farms.candidates(farms, { level = 60, faction = "Horde" })), { "horde", "both" })
+  eq(keys(Farms.candidates(farms, { level = 60, faction = "Alliance" })), { "alliance", "both" })
+  eq(keys(Farms.candidates(farms, { level = 60 })), { "horde", "alliance", "both" })
+end)

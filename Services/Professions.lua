@@ -49,7 +49,7 @@ local function readRecipe(char, id)
   local unread
   if ns.Events.secret(left) then
     local old = char.recipes[id]
-    unread = (not old or old.unread) and not char.cooldowns[id] or nil
+    unread = (not old or ns.Cooldowns.unread(old)) and not char.cooldowns[id] or nil
   else
     cooldown = cooldown or left ~= nil or isDay == true or (maxCharges or 0) > 0
     char.cooldowns[id] = left and left > 0 and math.floor(time() + left) or nil

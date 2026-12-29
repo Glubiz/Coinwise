@@ -3053,10 +3053,10 @@ test("an unmeasured farm shows what others report, until you have measured it", 
   ns.Panel.toggle()
   m.wait()
   local first = ns.App.plays().worthTrying[1].farm
-  eq(first.key, "skin:winterspring:frostsabers")
-  local report = "Others report about 63g an hour (Nov 2026). Yours may differ."
+  eq(first.key, "skin:silithus:stonelash")
+  local report = "Others report 27-50g an hour (Dec 2026). Yours may differ."
   tells(panel(), report)
-  tells(panel(), "Also good for your Leatherworking, Cooking.")
+  tells(panel(), "Also good for your First Aid, Leatherworking, Cooking.")
   layout(panel(), "reported farms")
   eq(#ns.App.plays().ranked, 0)
   ns.App.db.farms[first.key] = { runs = 1, seconds = 900, kills = 10, money = 100, loot = {} }
@@ -3080,7 +3080,7 @@ test("Show 3 more goes through the farms worth trying and starts over, also afte
   for i = 1, 7 do all[i] = ns.FarmData[i] end
   ns.FarmData = all
   m.level = 16
-  for _, farm in ipairs(all) do farm.min, farm.max, farm.name = 11, 14, "Place " .. farm.key end
+  for _, farm in ipairs(all) do farm.min, farm.max, farm.name, farm.faction = 11, 14, "Place " .. farm.key, nil end
   ns.Panel.toggle()
   m.wait()
   eq(tried(ns), { 1, 2, 3 })
@@ -3385,7 +3385,7 @@ test("nothing paying, no scan and an old scan each say what to do, with the scan
 end)
 
 test("without a profession the window says so", function()
-  local _, m = trades({})
+  local _ = trades({})
   has(professions(), "No professions found.")
   layout(professions(), "no professions")
 end)
@@ -3429,4 +3429,102 @@ test("a hidden professions window works nothing out", function()
   eq(calls, 1)
   for _ = 1, 10 do m.wait(1) end
   eq(calls, 1)
+end)
+
+test("the panel knows the player's side", function()
+  local ns = boot()
+  eq(ns.App.context().faction, "Horde")
+end)
+
+test("a dungeon is suggested only to a character who has run it", function()
+  local ns, m = skinner()
+  gear(m)
+  for _ = 1, 3 do dungeonRun(ns, m, "Stratholme", 329, 5000000) end
+  local function suggested()
+    m.advance(1)
+    for _, play in ipairs(ns.App.plays("farm", 120).ranked) do
+      if play.dungeon then return true end
+    end
+    return false
+  end
+  eq(suggested(), true)
+  _G.UnitName = function() return "Alt" end
+  eq(suggested(), false)
+  eq(#ns.DungeonRuns.dungeons(), 1)
+end)
+
+test("an unread cooldown says to open the profession, not that nothing pays", function()
+  local ns, m, char = trades({ Alchemy = 100 })
+  char.recipes = { [101] = { id = 101, name = "Transmute", profession = "Alchemy", itemID = 3, min = 1, max = 1,
+    reagents = { { 2, 1 } }, cooldown = true, unread = true } }
+  ns.DB.market(ns.App.db, ns.App.marketKey()).latest = {}
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "Cooldown not read")
+  has(professions(), "Open Alchemy once so Coinwise can read its cooldowns.")
+  assert(not allText(professions()):find("Nothing pays", 1, true), "says nothing pays")
+  layout(professions(), "unread cooldown")
+end)
+
+test("a craft beyond demand says how little of it sells", function()
+  local ns, m, char = trades({ Alchemy = 100 })
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  onlyPotion(ns, char)
+  char.recipes[100].min = 20
+  market.latest[1].qty = 30
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  eq(ns.App.plays().ranked[1].under, true)
+  has(professions(), "Makes 20, about 3 sell a day.")
+  layout(professions(), "beyond demand")
+end)
+
+test("a dungeon play lands in no profession", function()
+  local ns, m = trades()
+  ns.DungeonRuns.ownDungeons = function()
+    return { { key = "d", name = "Stratholme", gph = 900000000, gold = 900000000, done = 1800, finished = 3 } }
+  end
+  ns.App.db.settings.mode = "farm"
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  local planned = false
+  for _, play in ipairs(ns.App.plays().ranked) do planned = planned or play.dungeon ~= nil end
+  assert(planned, "no dungeon in the plan")
+  for _, row in ipairs(rows(professions())) do
+    for _, entry in ipairs(row.item.entries) do
+      assert(not (entry.play and entry.play.dungeon), "dungeon in " .. row.item.key)
+    end
+  end
+end)
+
+test("a pinned plan still opens Professions and Keep back, running, done or broken", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.Panel.toggle()
+  m.wait()
+  click(panel(), "Pin this plan")
+  m.wait()
+  local function ways(label)
+    layout(panel(), label)
+    assert(panel().h <= 700, label .. " is " .. panel().h .. " high")
+    click(panel(), "Professions")
+    m.wait()
+    eq(named("CoinwiseProfessions"):IsShown(), true, label)
+    click(panel(), "Professions")
+    click(panel(), "Keep back")
+    m.wait()
+    eq(named("CoinwiseKeep"):IsShown(), true, label)
+    click(panel(), "Keep back")
+  end
+  has(panel(), "Your plan")
+  ways("running pin")
+  for _, part in ipairs(ns.Pins.state().steps) do ns.Pins.tick(part.key) end
+  m.wait()
+  has(panel(), "Show Profit")
+  ways("done pin")
+  ns.PinView.draw = function() error("broken") end
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "cannot be shown")
+  ways("broken pin")
 end)

@@ -182,3 +182,29 @@ test("a test of an unproven vendor price never heads a profession", function()
   trade = listed(w, { char = char, result = { first = {}, ranked = { test_ }, dropped = {} } })[1]
   eq(trade.status, "places")
 end)
+
+test("a craft beyond demand that the plan hides is not offered again", function()
+  local w = world()
+  w.item(1, 1000, 500)
+  w.item(9, 200000, 30)
+  local many = recipe(2, "Cooking", 9, { { 1, 1 } })
+  many.min = 20
+  local char = character({ Alchemy = 300, Cooking = 300 }, {}, { recipe(1, "Alchemy", 9, { { 1, 1 } }), many })
+  eq(w.ns.Deals.craft(w.P, many).under, true)
+  local result = w.ns.Ranker.plays({ P = w.P, char = char, now = h.NOW, mode = "town" })
+  eq(#result.ranked, 1)
+  eq(result.dropped, {})
+end)
+
+test("an unread cooldown leaves its profession unread, not without pay, and never nearly paying", function()
+  local w = world()
+  w.item(1, 5000, 100)
+  w.item(9, 20000, 100)
+  local old = recipe(17187, "Alchemy", 9, { { 1, 4 } })
+  local hidden = recipe(2, "Cooking", 9, { { 1, 1 } }, true)
+  hidden.unread = true
+  local char = character({ Alchemy = 300, Cooking = 300 }, {}, { [17187] = old, [2] = hidden })
+  local list = listed(w, { char = char })
+  for _, trade in ipairs(list) do eq({ trade.status, trade.cooldown }, { "unread", true }, trade.name) end
+  eq(w.ns.Trades.nearly(w.P, { old }), {})
+end)
