@@ -136,7 +136,7 @@ end
 function App.context(minutes)
   local char = App.char()
   local place = ns.Waypoint.here()
-  return { level = char.level, professions = char.professions, zone = place and place.zone,
+  return { level = char.level, professions = char.professions, skillLines = char.skillLines, zone = place and place.zone,
     minutes = minutes or App.db.settings.minutes }
 end
 
@@ -155,7 +155,8 @@ function App.plays(mode, minutes)
   local ctx = App.context(minutes)
   local pin = ns.Pins.get()
   planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = farms(), ownFarms = App.db.farms,
-    mode = mode, minutes = ctx.minutes, ctx = ctx, now = time() })
+    mode = mode, minutes = ctx.minutes, ctx = ctx, now = time(),
+    dungeons = mode ~= "town" and ns.DungeonRuns.dungeons() or nil })
   plannedFor = request
   return planned
 end

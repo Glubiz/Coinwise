@@ -18,6 +18,8 @@ local w = { times = {}, cooldowns = {}, steps = {}, next = {}, farms = {}, tries
 local message
 -- How much is folded away, and which list was opened: "ready" or "options".
 local level, opened = 0, nil
+-- How many farms worth trying were passed over with "Show 3 more".
+local passed = 0
 
 local function say(text)
   message = text
@@ -41,7 +43,7 @@ end
 
 local function setting(key, value)
   ns.App.db.settings[key] = value
-  message = nil
+  message, passed = nil, 0
   request()
 end
 
@@ -194,6 +196,7 @@ local function build()
   for i = 1, FARMS do w.farms[i] = farmButtons() end
   w.tryTitle = Theme.text(window, 17, "accent", CONTENT)
   for i = 1, TRIES do w.tries[i] = farmButtons() end
+  w.more = link()
   w.here = Theme.button(window, (CONTENT - 6) / 2, 42, "control", "Start here", function() start(nil) end)
   w.dungeons = Theme.button(window, (CONTENT - 6) / 2, 42, "control", "Dungeons",
     function() ns.DungeonView.toggle() end)
@@ -207,7 +210,7 @@ end
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
     "here", "dungeons", "message", "half", "readyMore", "options",
-    "why_link", "keep", "pinPlan", "resume" }) do
+    "why_link", "keep", "pinPlan", "resume", "more" }) do
     w[key]:Hide()
   end
   for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries, w.ready }) do
@@ -461,6 +464,8 @@ end
 
 local function farmRow(frame, farm, itemID, heading, detail)
   if itemID then frame.icon:SetItem(itemID) else frame.icon:SetCoin() end
+  frame.pin:Show()
+  frame.act:SetLabel("Start")
   frame.title:SetMaxLines(level >= 2 and 2 or 6)
   frame.title:SetText(heading)
   frame.detail:SetText(detail)
@@ -473,31 +478,68 @@ local function farmRow(frame, farm, itemID, heading, detail)
   putRow(frame)
 end
 
+-- A dungeon of your own runs, in a farm's row.
+local function dungeonRow(frame, play)
+  local detail = Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. ", about " ..
+    ns.Format.duration(play.seconds) .. " a run. " .. play.runs .. " finished runs of your own."
+  farmRow(frame, {}, nil, play.title, detail)
+  frame.icon:SetDungeon()
+  frame.pin:Hide()
+  frame.act:SetLabel("Open")
+  frame.act:SetScript("OnClick", function() ns.DungeonView.show(play.dungeon) end)
+end
+
+local function reportedText(reported)
+  local low, high = reported.low, reported.high
+  local figure = low == high and "about " .. low or low .. "-" .. high
+  local lead = " Others report "
+  if reported.estimated then lead, figure = " Estimated ", low == high and low or figure end
+  return lead .. figure .. "g an hour (" .. reported.when .. "). Yours may differ."
+end
+
 local function farming(P, result)
-  local measured = {}
+  local measured, heading = {}, "Your measured farms"
   for _, play in ipairs(result.ranked) do
-    if play.farm then measured[#measured + 1] = play end
+    if play.farm or play.dungeon then measured[#measured + 1] = play end
+    if play.dungeon then heading = "Your measured farms and dungeons" end
   end
-  if measured[1] then flow.say(w.farmTitle, "Your measured farms", 6) end
+  if measured[1] then flow.say(w.farmTitle, heading, 6) end
   for i, frame in ipairs(w.farms) do
     local play = measured[i]
     if not play or level >= 3 and i > 2 then break end
-    farmRow(frame, play.farm, play.itemID, play.farm.name,
-      Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " ..
-        Theme.coins(play.split) .. ". " .. play.sure)
+    if play.dungeon then
+      dungeonRow(frame, play)
+    else
+      farmRow(frame, play.farm, play.itemID, play.farm.name,
+        Theme.paint(Theme.money(play.gph) .. " an hour", "profit") .. " in " .. play.farm.zone .. ". " ..
+          Theme.coins(play.split) .. ". " .. play.sure)
+    end
   end
   if result.worthTrying[1] then
     flow.y = flow.y + 6
     flow.say(w.tryTitle, "Worth trying, not measured yet", 6)
   end
-  for i, frame in ipairs(w.tries) do
-    local try = result.worthTrying[i]
-    if not try or level >= 3 and i > 2 then break end
+  local tries, shown = result.worthTrying, level >= 3 and 2 or TRIES
+  if passed >= #tries then passed = 0 end
+  for i = 1, shown do
+    local frame, try = w.tries[i], tries[passed + i]
+    if not try then break end
     local drops = {}
     for _, itemID in ipairs(try.farm.drops) do drops[#drops + 1] = Theme.name(P, itemID) end
     local detail = try.farm.zone .. "."
+    if try.farm.group then detail = detail .. " Elite, bring a group." end
     if drops[1] then detail = detail .. " Drops " .. table.concat(drops, ", ") .. "." end
+    if try.farm.reported then detail = detail .. Theme.coins(reportedText(try.farm.reported)) end
+    if try.also then detail = detail .. " Also good for your " .. table.concat(try.also, ", ") .. "." end
     farmRow(frame, try.farm, try.farm.drops[1], try.farm.name, detail)
+  end
+  if #tries > shown then
+    w.more:SetLabel("Show " .. shown .. " more")
+    w.more:SetScript("OnClick", function()
+      passed = passed + shown
+      request()
+    end)
+    flow.put(w.more, 22, 6)
   end
   if not measured[1] and not result.worthTrying[1] then
     flow.say(w.empty, "No listed farm fits your level. Start one where you stand.")

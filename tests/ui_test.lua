@@ -1379,6 +1379,8 @@ test("unmeasured farms never show a gold figure", function()
   local ns, m = boot()
   fill(ns, m)
   ns.App.db.farms = {}
+  -- The Linen farms fit this level; higher ones come first for anyone above it.
+  m.level = 16
   ns.App.db.settings.mode = "farm"
   ns.Panel.toggle()
   has(panel(), "Worth trying")
@@ -3035,4 +3037,103 @@ test("a vendor price that is not confirmed stays on screen when the panel folds"
   has(panel(), "Why this plan?")
   has(panel(), "The vendor price is not confirmed.")
   layout(panel(), "folded with a warning")
+end)
+
+local function skinner()
+  local ns, m = boot()
+  m.level = 60
+  local char = ns.App.char()
+  char.professions = { Skinning = 300, Fishing = 300, Leatherworking = 300, Cooking = 300, ["First Aid"] = 300 }
+  ns.App.db.settings.mode = "farm"
+  return ns, m
+end
+
+test("an unmeasured farm shows what others report, until you have measured it", function()
+  local ns, m = skinner()
+  ns.Panel.toggle()
+  m.wait()
+  local first = ns.App.plays().worthTrying[1].farm
+  eq(first.key, "skin:winterspring:frostsabers")
+  local report = "Others report about 63g an hour (Nov 2026). Yours may differ."
+  tells(panel(), report)
+  tells(panel(), "Also good for your Leatherworking, Cooking.")
+  layout(panel(), "reported farms")
+  eq(#ns.App.plays().ranked, 0)
+  ns.App.db.farms[first.key] = { runs = 1, seconds = 900, kills = 10, money = 100, loot = {} }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  assert(not told(panel()):find(report, 1, true), "gone once measured")
+end)
+
+-- The names of the "Worth trying" rows on screen.
+local function tried(ns)
+  local found, text = {}, allText(panel())
+  for i, try in ipairs(ns.App.plays().worthTrying) do
+    if text:find(try.farm.name, 1, true) then found[#found + 1] = i end
+  end
+  return found
+end
+
+test("Show 3 more goes through the farms worth trying and starts over, also after a new time or mode", function()
+  local ns, m = skinner()
+  local all = {}
+  for i = 1, 7 do all[i] = ns.FarmData[i] end
+  ns.FarmData = all
+  m.level = 16
+  for _, farm in ipairs(all) do farm.min, farm.max, farm.name = 11, 14, "Place " .. farm.key end
+  ns.Panel.toggle()
+  m.wait()
+  eq(tried(ns), { 1, 2, 3 })
+  local function more()
+    click(panel(), "Show 3 more")
+    m.wait()
+    return tried(ns)
+  end
+  layout(panel(), "more farms")
+  eq(more(), { 4, 5, 6 })
+  eq(more(), { 7 })
+  eq(more(), { 1, 2, 3 })
+  more()
+  click(panel(), "30 min")
+  m.wait()
+  eq(tried(ns), { 1, 2, 3 })
+  more()
+  click(panel(), "In town")
+  m.wait()
+  click(panel(), "Farming")
+  m.wait()
+  eq(tried(ns), { 1, 2, 3 })
+end)
+
+test("a group farm says so, and a worked out figure says Estimated", function()
+  local ns, m = skinner()
+  local byKey, two = {}, {}
+  for _, farm in ipairs(ns.FarmData) do byKey[farm.key] = farm end
+  two[1], two[2] = byKey["skin:ungoro:devilsaurs"], byKey["fish:deadwind:salmon"]
+  ns.FarmData = two
+  ns.Panel.toggle()
+  m.wait()
+  tells(panel(), "Elite, bring a group.")
+  tells(panel(), "Estimated 7-9g an hour (Dec 2026). Yours may differ.")
+  assert(not button(panel(), "Show 3 more"), "nothing more to show")
+  layout(panel(), "group farm")
+end)
+
+test("a measured dungeon is a farming row that opens the Dungeon runs window on it", function()
+  local ns, m = skinner()
+  gear(m)
+  for _ = 1, 3 do dungeonRun(ns, m, "Stratholme", 329, 5000000) end
+  ns.App.db.settings.minutes = 120
+  ns.Panel.toggle()
+  m.wait()
+  has(panel(), "Your measured farms and dungeons")
+  has(panel(), "Stratholme")
+  tells(panel(), "3 finished runs of your own.")
+  layout(panel(), "dungeon play")
+  click(panel(), "Open")
+  m.wait()
+  assert(dungeons():IsShown(), "window opened")
+  has(dungeons(), "Stratholme")
+  click(panel(), "Open")
+  assert(dungeons():IsShown(), "stays open")
 end)

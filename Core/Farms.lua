@@ -7,8 +7,23 @@ local MEASURED_SECONDS = 600
 local FARMING_SECONDS = 600
 local RARE_VALUE, RARE_SEEN = 10000, 3
 local SAME_ZONE_TRAVEL, OTHER_ZONE_TRAVEL = 300, 720
-local GATHERING = { herb = "Herbalism", mine = "Mining" }
-local VERB = { mob = "Farm", herb = "Gather", mine = "Mine" }
+-- Skill line IDs, with the English names that older saved data is keyed by.
+local PROFESSIONS = { [129] = "First Aid", [164] = "Blacksmithing", [165] = "Leatherworking", [171] = "Alchemy",
+  [182] = "Herbalism", [185] = "Cooking", [186] = "Mining", [197] = "Tailoring", [202] = "Engineering",
+  [333] = "Enchanting", [356] = "Fishing", [393] = "Skinning" }
+local GATHERING = { herb = 182, mine = 186, skin = 393, fish = 356 }
+local VERB = { mob = "Farm", herb = "Gather", mine = "Mine", skin = "Skin", fish = "Fish" }
+-- A farm this far below the player's level no longer fits them well.
+local BELOW = 5
+
+-- The player's rank in a profession: by the saved skill line of each name, else by the English name.
+function Farms.skill(ctx, line)
+  local ranks = ctx.professions or {}
+  for name, saved in pairs(ctx.skillLines or {}) do
+    if saved == line then return ranks[name] end
+  end
+  return ranks[PROFESSIONS[line]]
+end
 
 -- Expected copper for one unit: the auction, but never less than a vendor is known to pay. 0 when unknown.
 function Farms.value(P, itemID)
@@ -90,10 +105,12 @@ end
 local function reachable(farm, ctx)
   local level = ctx.level or 0
   if farm.kind ~= "mob" then
-    local skill = ctx.professions and ctx.professions[GATHERING[farm.kind]]
-    return skill ~= nil and skill >= farm.skill and farm.min <= level + 5
+    local rank = Farms.skill(ctx, GATHERING[farm.kind])
+    if not rank or rank < farm.skill then return false end
+    -- Skinning needs the kill, so it follows the mob rules below; the rest only needs a zone you can walk.
+    if farm.kind ~= "skin" then return farm.min <= level + 5 end
   end
-  if farm.elite then return farm.max <= level - 5 end
+  if farm.elite and not farm.group then return farm.max <= level - 5 end
   return farm.max <= level + 1
 end
 
@@ -105,23 +122,75 @@ function Farms.candidates(farms, ctx)
   return result
 end
 
+-- Best first: your level, a timed report over a worked out one over none, its low end, professions that add to the
+-- farm, this zone, then today's value.
+local FIT = { "level", "report", "low", "also", "here", "value" }
+
+local function fitsBetter(a, b)
+  for _, field in ipairs(FIT) do
+    if a[field] ~= b[field] then return a[field] > b[field] end
+  end
+  return a.farm.key < b.farm.key
+end
+
 -- Places worth a first run. The value only orders them and is never shown.
 function Farms.untried(P, farms, own, ctx)
   local found = {}
   for _, farm in ipairs(Farms.candidates(farms, ctx)) do
     if not measured(own[farm.key]) then
-      local value = 0
+      local value, also = 0, {}
       -- Only orders the list, so a listed vendor price that nobody has paid may still help here.
       for _, itemID in ipairs(farm.drops) do value = value + math.max(Farms.value(P, itemID), P:vendor(itemID) or 0) end
-      found[#found + 1] = { farm = farm, value = value }
+      for _, line in ipairs(farm.also or {}) do
+        if Farms.skill(ctx, line) then also[#also + 1] = PROFESSIONS[line] end
+      end
+      local reported = farm.reported
+      found[#found + 1] = { farm = farm, names = also, also = #also, value = value,
+        report = not reported and 0 or reported.estimated and 1 or 2,
+        level = farm.max >= (ctx.level or 0) - BELOW and 1 or 0,
+        here = farm.zone == ctx.zone and 1 or 0,
+        low = reported and reported.low or 0 }
     end
   end
-  table.sort(found, function(a, b)
-    if a.value ~= b.value then return a.value > b.value end
-    return a.farm.key < b.farm.key
-  end)
+  table.sort(found, fitsBetter)
+
   local result = {}
-  for i, entry in ipairs(found) do result[i] = { farm = entry.farm, note = "Not measured yet" } end
+  for i, entry in ipairs(found) do
+    result[i] = { farm = entry.farm, note = "Not measured yet", also = entry.names[1] and entry.names or nil }
+  end
+  return result
+end
+
+local function uses(farm, line)
+  if GATHERING[farm.kind] == line then return true end
+  for _, other in ipairs(farm.also or {}) do
+    if other == line then return true end
+  end
+  return false
+end
+
+local function byPlay(a, b)
+  local first, second = a.play and a.play.gph or 0, b.play and b.play.gph or 0
+  if first ~= second then return first > second end
+  return a.farm.key < b.farm.key
+end
+
+-- The player's farms for one skill line, best first: measured ones, each with its play when the time allows one,
+-- then the rest as in `untried`.
+function Farms.forSkill(P, farms, own, ctx, line)
+  if not Farms.skill(ctx, line) then return {} end
+  local result, rest = {}, {}
+  for _, farm in ipairs(Farms.candidates(farms, ctx)) do
+    if uses(farm, line) then
+      if measured(own[farm.key]) then
+        result[#result + 1] = { farm = farm, play = Farms.estimate(P, farm, own[farm.key], ctx) }
+      else
+        rest[#rest + 1] = farm
+      end
+    end
+  end
+  table.sort(result, byPlay)
+  for _, entry in ipairs(Farms.untried(P, rest, own, ctx)) do result[#result + 1] = entry end
   return result
 end
 

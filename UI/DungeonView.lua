@@ -275,6 +275,14 @@ function View.draw()
   window:SetScale(math.min(1, (UIParent:GetHeight() - 20) / height))
 end
 
+-- Opens the window on one dungeon.
+function View.show(key)
+  if not window then build() end
+  list.selected, offset = key, 0
+  window:Show()
+  request()
+end
+
 function View.toggle()
   if not window then build() end
   if window:IsShown() then return window:Hide() end

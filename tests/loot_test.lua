@@ -205,3 +205,27 @@ test("a counter whose CLOSED never came does not keep farm coins out after a zon
     eq(ns.LootTracker.session.coin, 40, event)
   end
 end)
+
+test("skinning a corpse someone else looted records the leather", function()
+  local ns, m = mock.boot()
+  ns.LootTracker.start(farm)
+  loot(m, { { item = 8170, sources = { creature(100), 2 } } })
+  eq(ns.LootTracker.session.items, { [8170] = 2 })
+  m.advance(600)
+  ns.LootTracker.stop()
+  eq(ns.App.db.farms["mob:x"].loot, { [8170] = 2 })
+end)
+
+test("a catch from a bobber or a pool records its loot, one cast at a time", function()
+  local ns, m = mock.boot()
+  ns.LootTracker.start(farm)
+  for cast = 1, 2 do
+    local catch = { { item = 13422, sources = { node(35591, "00000" .. cast), 1 } } }
+    loot(m, catch, true)
+    m.fire("LOOT_READY", false)
+    m.fire("LOOT_SLOT_CLEARED", 1)
+    m.fire("LOOT_CLOSED")
+  end
+  eq(ns.LootTracker.session.items, { [13422] = 2 })
+  eq(ns.App.db.observed, {})
+end)

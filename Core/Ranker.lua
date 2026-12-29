@@ -110,6 +110,13 @@ function Ranker.plays(args)
       ranked[#ranked + 1] = ns.Farms.estimate(P, farm, own[farm.key], ctx)
     end
     worthTrying = ns.Farms.untried(P, farms, own, ctx)
+    -- Only dungeons with enough finished runs of your own have a gold per hour.
+    for _, group in ipairs(args.dungeons or {}) do
+      if group.gph and group.gph > 0 then
+        add(ranked, { id = "dungeon:" .. group.key, kind = "dungeon", dungeon = group.key, title = group.name,
+          gph = group.gph, gain = group.gold, seconds = math.floor(group.done), runs = group.finished, buys = {} })
+      end
+    end
   end
 
   table.sort(first, function(a, b)

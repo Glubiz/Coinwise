@@ -11,6 +11,11 @@ own farms by estimated gold per hour, from the prices you scan yourself.
   The sell step gives the same advice as the Sell tab.
 - A log of what each plan was expected to earn and what it really earned.
 - A farm tracker that measures what you actually loot.
+- **Farms that use your professions**: places for herbs, ore, skinning and fishing that your skill allows, beside
+  creatures to kill, those that fit your level and pay best first; **Show 3 more** goes on. Until you have measured a
+  place, its row says what others report an hour, or what was estimated where nobody timed it, and which of your
+  professions use the loot. Elite places for a group say so.
+- A dungeon with 3 finished runs of your own stands among your farms in the Farming view, and opens **Dungeon runs**.
 - **Dungeons** in the panel's Farming view: average gold and time per run and gold per hour for each dungeon. A run
   starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
@@ -67,7 +72,9 @@ why a scan is slow.
   total is kept.
 - It does not time your trading, so the log shows no gold per hour.
 - Every gain is an estimate. Prices move and auctions may not sell.
-- Farms show a gold figure only after you have farmed them yourself. The built-in list has no drop rates.
+- Your own gold figure for a farm appears only after you have farmed it yourself. The built-in list has no drop rates.
+  The "Others report" and "Estimated" figures come from [web pages](docs/farm-sources.md), are not checked in the game and are never
+  counted in a total.
 - Loot is an estimate, shown apart from coins. Loot with no known price is only counted. Farm runs are saved as what
   you looted, so older runs are valued by the same rules as new ones.
 

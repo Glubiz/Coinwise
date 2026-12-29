@@ -132,3 +132,75 @@ test("no farm play when the trip leaves under 10 minutes", function()
   eq(Farms.estimate(P, farm, own(900, { [1] = 30 }), { zone = "Here", minutes = 14 }), nil)
   eq(Farms.estimate(P, farm, own(900, { [1] = 30 }), { zone = "Here", minutes = 15 }).gain, 2000)
 end)
+
+local function place(key, kind, extra)
+  local f = { key = key, kind = kind, name = key, zone = "There", min = 55, max = 58, elite = false, drops = { 1 } }
+  if kind ~= "mob" then f.skill = 100 end
+  for k, v in pairs(extra or {}) do f[k] = v end
+  return f
+end
+
+local function keys(list)
+  local out = {}
+  for i, entry in ipairs(list) do out[i] = (entry.farm or entry).key end
+  return out
+end
+
+test("skinning and fishing farms need the skill, and skinning needs the kill", function()
+  local farms = { place("skin", "skin"), place("fish", "fish"), place("skinHigh", "skin", { min = 62, max = 63 }),
+    place("fishNear", "fish", { min = 65, max = 66 }) }
+  eq(keys(Farms.candidates(farms, { level = 60 })), {})
+  eq(keys(Farms.candidates(farms, { level = 60, professions = { Skinning = 100, Fishing = 100 } })), { "skin", "fish", "fishNear" })
+  eq(keys(Farms.candidates(farms, { level = 60, professions = { Skinning = 99 } })), {})
+end)
+
+test("the saved skill line finds a profession by any name, else the English name does", function()
+  local german = { professions = { ["Kürschnerei"] = 300 }, skillLines = { ["Kürschnerei"] = 393 } }
+  eq(Farms.skill(german, 393), 300)
+  eq(Farms.skill(german, 356), nil)
+  eq(Farms.skill({ professions = { Skinning = 300 }, skillLines = {} }, 393), 300)
+  eq(Farms.skill({ professions = { Skinning = 300 } }, 393), 300)
+  eq(Farms.skill({}, 393), nil)
+end)
+
+local function told(low, estimated)
+  return { reported = { low = low, high = low, estimated = estimated } }
+end
+
+test("worth trying is ordered by level, timed reports, the reported low, then the rest", function()
+  local farms = {
+    place("grey", "mob", { min = 10, max = 12, reported = { low = 90, high = 90 } }),
+    place("dear", "mob", { drops = { 2 } }),
+    place("cheap", "mob"),
+    place("estimate", "mob", told(70, true)),
+    place("timedLow", "mob", told(20)),
+    place("timed", "skin", told(30)),
+    place("used", "mob", { also = { 185, 171 } }),
+    place("zone", "mob", { zone = "Here" }),
+  }
+  local list = Farms.untried(pricing({ [1] = 10, [2] = 500 }), farms, {},
+    { level = 60, zone = "Here", professions = { Cooking = 300, Skinning = 300 } })
+  eq(keys(list), { "timed", "timedLow", "estimate", "used", "zone", "dear", "cheap", "grey" })
+  eq(list[4].also, { "Cooking" })
+  eq(list[5].also, nil)
+end)
+
+test("an elite farm for a group shows at its own level, other elites only far below", function()
+  local farms = { place("group", "mob", { elite = true, group = true }), place("solo", "mob", { elite = true }) }
+  eq(keys(Farms.candidates(farms, { level = 57 })), { "group" })
+  eq(keys(Farms.candidates(farms, { level = 56 })), {})
+  eq(keys(Farms.candidates(farms, { level = 63 })), { "group", "solo" })
+end)
+
+test("the farms of one profession: measured ones by gold an hour, then the rest best first", function()
+  local farms = {
+    place("fresh", "skin", told(10)), place("freshBest", "skin", told(40)), place("slow", "skin"),
+    place("fast", "mob", { also = { 393 } }), place("other", "fish"), place("high", "skin", { skill = 301 }),
+  }
+  local seen = { slow = own(900, { [1] = 12 }), fast = own(900, { [1] = 36 }) }
+  local ctx = { level = 60, minutes = 60, professions = { Skinning = 300, Fishing = 300 } }
+  local list = Farms.forSkill(pricing({ [1] = 100 }), farms, seen, ctx, 393)
+  eq(keys(list), { "fast", "slow", "freshBest", "fresh" })
+  eq({ list[1].play.gph > list[2].play.gph, list[3].play }, { true, nil })
+  eq(Farms.forSkill(pricing({}), farms, {}, { level = 60 }, 393), {})
+end)

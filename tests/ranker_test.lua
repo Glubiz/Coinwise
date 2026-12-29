@@ -103,3 +103,20 @@ test("tests of unproven vendor prices rank last, three at most, and displace no 
   local result = plays(w, "farm", 60)
   eq(ids(result.ranked), { "farm:rich", "craft:1", "vendorflip:300", "vendorflip:5", "vendorflip:4", "vendorflip:3" })
 end)
+
+test("a dungeon with its own gold per hour is a farming play when a run fits", function()
+  local w = h.world()
+  w.ns.Farms = h.load({ "Core/Farms.lua" }).Farms
+  local groups = { { key = "329", name = "Stratholme", gph = 500000, gold = 250000, done = 1800.4, finished = 3 },
+    { key = "36", name = "Deadmines", finished = 2 } }
+  local function dungeons(mode, minutes)
+    local result = w.ns.Ranker.plays({ P = w.P, mode = mode, minutes = minutes, dungeons = groups, now = h.NOW })
+    local found = {}
+    for _, play in ipairs(result.ranked) do found[#found + 1] = play.dungeon end
+    return found, result.ranked[1]
+  end
+  local found, play = dungeons("farm", 60)
+  eq(found, { "329" })
+  eq({ play.gph, play.seconds, play.runs, play.title }, { 500000, 1800, 3, "Stratholme" })
+  eq(dungeons("farm", 20), {})
+end)
