@@ -50,7 +50,9 @@ why a scan is slow.
   for the item in the last 7 days, at the price the game still shows.
 - Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
   vendor price at most 1%. Up to six tests are shown, and no more than the unsold goods limit below leaves room for.
-- A recipe that makes more than usually sells in a day is offered as one craft, while you hold none of the product.
+- A recipe that makes more than usually sells in a day is offered as one craft, while you hold none of the product,
+  and as the only play of that product. Only what about two days of demand take in counts as income, so it has to
+  earn 10% on that against everything it costs.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
 - Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted.

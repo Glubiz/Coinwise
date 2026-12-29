@@ -18,18 +18,36 @@ local function byGph(a, b)
   return a.id < b.id
 end
 
--- Plays selling the same item share its limit: a later one stays only if both fit together.
-local function share(P, taken, list)
+-- A craft beyond demand whose materials are paid for, the most first, keeps its product to itself.
+local function started(list)
+  local held = {}
+  for _, play in ipairs(list) do
+    local other = held[play.itemID]
+    if play.under and play.risk.sunk > (other and other.holder.risk.sunk or 0) then
+      held[play.itemID] = { under = true, holder = play }
+    end
+  end
+  return held
+end
+
+-- Plays selling the same item share its limit: a later one stays only if both fit together. With a craft beyond
+-- demand among them, only one stays.
+local function share(P, taken, products, list)
   local kept = {}
   for _, play in ipairs(list) do
     local risk, before = play.risk, taken[play.itemID]
+    -- Farms sell nothing you have to buy or make, so they are left out.
+    local product = not play.farm and play.itemID
+    local seen = product and products[product]
+    local alone = seen and seen.holder ~= play and (seen.under or play.under)
     local sum = risk
     if risk and before then
       sum = { units = before.units + risk.units, cash = before.cash + risk.cash, sunk = before.sunk + risk.sunk,
         sales = before.sales and risk.sales }
     end
-    if not before or not sum or P:fits(play.itemID, sum.units, sum.cash, sum.sunk, sum.sales) then
+    if not alone and (not before or not sum or P:fits(play.itemID, sum.units, sum.cash, sum.sunk, sum.sales)) then
       kept[#kept + 1] = play
+      if product then products[product] = { under = play.under or seen and seen.under, holder = seen and seen.holder } end
       -- Farms name no item and risk nothing.
       if risk then taken[play.itemID] = sum end
     end
@@ -76,7 +94,7 @@ function Ranker.plays(args)
   local opts = { seconds = limit }
   for _, recipeID in ipairs(ns.Stats.sortedKeys(char.recipes)) do
     local recipe = char.recipes[recipeID]
-    if recipe.cooldown then
+    if ns.Cooldowns.has(recipe) then
       add(first, ns.Deals.cooldown(P, recipe, (char.cooldowns or {})[recipeID], args.now))
     else
       local auction = ns.Deals.craft(P, recipe, opts)
@@ -124,10 +142,10 @@ function Ranker.plays(args)
     return a.id < b.id
   end)
   table.sort(ranked, byGph)
-  local taken = {}
-  first = share(P, taken, first)
-  ranked = share(P, taken, ranked)
-  for _, test in ipairs(shownTests(P, share(P, taken, tests))) do ranked[#ranked + 1] = test end
+  local taken, products = {}, started(ranked)
+  first = share(P, taken, products, first)
+  ranked = share(P, taken, products, ranked)
+  for _, test in ipairs(shownTests(P, share(P, taken, products, tests))) do ranked[#ranked + 1] = test end
   return { first = first, ranked = ranked, worthTrying = worthTrying, sellFirst = sellFirst }
 end
 
