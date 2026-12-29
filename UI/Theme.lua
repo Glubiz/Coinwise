@@ -263,6 +263,12 @@ local function setCoin(icon)
   icon.art:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
 end
 
+-- A picture of its own, such as a profession's.
+local function setFile(icon, file)
+  icon:SetItem(nil)
+  icon.art:SetTexture(file or QUESTION)
+end
+
 local function setDungeon(icon)
   icon:SetItem(nil)
   icon.art:SetTexture("Interface\\Icons\\INV_Misc_Bone_HumanSkull_01")
@@ -282,7 +288,7 @@ function Theme.icon(parent, size)
   icon.count:SetFont((GameFontNormal:GetFont()), 15, "OUTLINE")
   icon.count:ClearAllPoints()
   icon.count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -3, 3)
-  icon.SetItem, icon.SetCoin, icon.SetDungeon = setItem, setCoin, setDungeon
+  icon.SetItem, icon.SetCoin, icon.SetDungeon, icon.SetFile = setItem, setCoin, setDungeon, setFile
   hover(icon)
   -- Hover only: clicks and drags go on to what is under the icon.
   icon:SetMouseClickEnabled(false)

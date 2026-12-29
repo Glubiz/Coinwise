@@ -19,7 +19,7 @@ local function byGph(a, b)
 end
 
 -- Plays selling the same item share its limit: a later one stays only if both fit together.
-local function share(P, taken, list)
+local function share(P, taken, list, dropped)
   local kept = {}
   for _, play in ipairs(list) do
     local risk, before = play.risk, taken[play.itemID]
@@ -32,6 +32,8 @@ local function share(P, taken, list)
       kept[#kept + 1] = play
       -- Farms name no item and risk nothing.
       if risk then taken[play.itemID] = sum end
+    elseif dropped then
+      dropped[#dropped + 1] = play
     end
   end
   return kept
@@ -131,11 +133,11 @@ function Ranker.plays(args)
     return a.id < b.id
   end)
   table.sort(ranked, byGph)
-  local taken = {}
-  first = share(P, taken, first)
-  ranked = share(P, taken, ranked)
+  local taken, dropped = {}, {}
+  first = share(P, taken, first, dropped)
+  ranked = share(P, taken, ranked, dropped)
   for _, test in ipairs(shownTests(P, share(P, taken, tests))) do ranked[#ranked + 1] = test end
-  return { first = first, ranked = ranked, worthTrying = worthTrying, sellFirst = sellFirst }
+  return { first = first, ranked = ranked, dropped = dropped, worthTrying = worthTrying, sellFirst = sellFirst }
 end
 
 function Ranker.buys(result)

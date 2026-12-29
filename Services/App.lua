@@ -140,7 +140,7 @@ function App.context(minutes)
     minutes = minutes or App.db.settings.minutes }
 end
 
-local function farms()
+function App.farms()
   local all = {}
   for _, farm in ipairs(ns.FarmData or {}) do all[#all + 1] = farm end
   for _, key in ipairs(ns.Stats.sortedKeys(App.db.customFarms)) do all[#all + 1] = App.db.customFarms[key] end
@@ -154,7 +154,7 @@ function App.plays(mode, minutes)
   if plannedFor == request then return planned end
   local ctx = App.context(minutes)
   local pin = ns.Pins.get()
-  planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = farms(), ownFarms = App.db.farms,
+  planned = ns.Ranker.plays({ P = App.pricing(), pinned = pin and pin.itemID, char = App.char(), farms = App.farms(), ownFarms = App.db.farms,
     mode = mode, minutes = ctx.minutes, ctx = ctx, now = time(),
     dungeons = mode ~= "town" and ns.DungeonRuns.dungeons() or nil })
   plannedFor = request
@@ -164,7 +164,7 @@ end
 function App.discoveries()
   local P = App.pricing()
   return ns.Scout.find({ P = P, market = P.market, day = P.day, char = App.char(), merchants = App.db.merchants,
-    observed = App.db.observed, farms = farms() })
+    observed = App.db.observed, farms = App.farms() })
 end
 
 -- What the Sell advice is worked out from. Bound copies in the bags cannot be sold.

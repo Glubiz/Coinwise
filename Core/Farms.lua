@@ -12,6 +12,7 @@ local PROFESSIONS = { [129] = "First Aid", [164] = "Blacksmithing", [165] = "Lea
   [182] = "Herbalism", [185] = "Cooking", [186] = "Mining", [197] = "Tailoring", [202] = "Engineering",
   [333] = "Enchanting", [356] = "Fishing", [393] = "Skinning" }
 local GATHERING = { herb = 182, mine = 186, skin = 393, fish = 356 }
+Farms.GATHERING = GATHERING
 local VERB = { mob = "Farm", herb = "Gather", mine = "Mine", skin = "Skin", fish = "Fish" }
 -- A farm this far below the player's level no longer fits them well.
 local BELOW = 5
@@ -23,6 +24,13 @@ function Farms.skill(ctx, line)
     if saved == line then return ranks[name] end
   end
   return ranks[PROFESSIONS[line]]
+end
+
+-- The skill line of an English profession name, for a client that gives none.
+function Farms.line(name)
+  for line, english in pairs(PROFESSIONS) do
+    if english == name then return line end
+  end
 end
 
 -- Expected copper for one unit: the auction, but never less than a vendor is known to pay. 0 when unknown.

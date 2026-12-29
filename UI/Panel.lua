@@ -187,6 +187,8 @@ local function build()
   w.why_link:SetScript("OnEnter", showLines)
   w.why_link:SetScript("OnLeave", function() GameTooltip:Hide() end)
   w.keep = Theme.button(window, CONTENT, 36, "control", "Keep back", function() ns.KeepView.toggle() end)
+  w.professions = Theme.button(window, CONTENT, 36, "control", "Professions",
+    function() ns.ProfessionsView.toggle() end)
   w.pinPlan = Theme.button(window, (CONTENT - 6) / 2, 36, "control", "Pin this plan", function() ns.Pins.pin(w.top) end)
   w.resume = Theme.button(window, CONTENT, 36, "control", "Show pinned plan", function() ns.Pins.pause(false) end)
   ns.PinView.build(window, CONTENT, say)
@@ -210,7 +212,7 @@ end
 local function hideAll()
   for _, key in ipairs({ "head", "figures", "note", "why", "sure", "empty", "nextTitle", "farmTitle", "tryTitle",
     "here", "dungeons", "message", "half", "readyMore", "options",
-    "why_link", "keep", "pinPlan", "resume", "more" }) do
+    "why_link", "keep", "professions", "pinPlan", "resume", "more" }) do
     w[key]:Hide()
   end
   for _, group in ipairs({ w.cooldowns, w.steps, w.next, w.farms, w.tries, w.ready }) do
@@ -594,15 +596,22 @@ local function content(pinned, P, result)
   flow.y = flow.y + 6
   if w.top or folded then
     local left = folded and w.resume or w.pinPlan
-    resize(left, (CONTENT - 6) / 2, 36)
-    resize(w.keep, (CONTENT - 6) / 2, 36)
+    -- Three in a row: the panel has no height for another.
+    resize(left, 154, 36)
+    resize(w.keep, 102, 36)
+    resize(w.professions, 106, 36)
     Theme.place(left, window, PAD, flow.y)
     left:Show()
-    Theme.place(w.keep, window, PAD + (CONTENT - 6) / 2 + 6, flow.y)
+    Theme.place(w.keep, window, PAD + 160, flow.y)
     w.keep:Show()
+    Theme.place(w.professions, window, PAD + 268, flow.y)
+    w.professions:Show()
     flow.y = flow.y + 42
   else
-    resize(w.keep, CONTENT, 36)
+    resize(w.keep, (CONTENT - 6) / 2, 36)
+    resize(w.professions, (CONTENT - 6) / 2, 36)
+    Theme.place(w.professions, window, PAD + (CONTENT - 6) / 2 + 6, flow.y)
+    w.professions:Show()
     flow.put(w.keep, 36, 6)
   end
 end
@@ -621,6 +630,16 @@ function Panel.draw()
   end
   window:SetHeight(height)
   window:SetScale(math.min(1, (UIParent:GetHeight() - 20) / height))
+end
+
+-- Opens on the town plans. A running pinned plan is paused to show them, or resumed when `what` is "pinned".
+function Panel.show(what)
+  if not window then build() end
+  ns.App.db.settings.mode = MODES[1]
+  opened, message = what == "ready" and "ready" or nil, nil
+  window:Show()
+  ns.Pins.pause(what ~= "pinned")
+  request()
 end
 
 function Panel.toggle()

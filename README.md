@@ -20,6 +20,11 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 - A dungeon with 3 finished runs of your own stands among your farms in the Farming view, and opens **Dungeon runs**.
 - **Dungeons** in the panel's Farming view: average gold and time per run and gold per hour for each dungeon. A run
   starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
+- **Professions** in the panel: every profession the character has, best first, with up to four plays each. Crafts
+  come from the same plan as the panel, with the same amounts and limits; gathering professions get their farms.
+  **Show plan** opens the play where it already is, **Pin** pins one the panel has no page for, and **Map** marks a
+  farm. **Nearly pays** names up to two crafts that would pay if their main material fell, by 30% at most. It works
+  away from the auction house.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
   you keep is not bought while you hold no more than that. Keeping more applies as you type; keeping less on Enter,
   Done or leaving the box. Escape brings the old amount back.

@@ -26,6 +26,7 @@ Core\Scout.lua
 Core\Seller.lua
 Core\Cooldowns.lua
 Core\Pin.lua
+Core\Trades.lua
 
 Data\VendorGoods.lua
 Data\VendorRefused.lua
@@ -61,3 +62,4 @@ UI\KeepView.lua
 UI\TrackerBar.lua
 UI\DungeonBar.lua
 UI\DungeonView.lua
+UI\ProfessionsView.lua

@@ -6,7 +6,7 @@ local Mock = dofile("tests/wowmock.lua")
 local saved = { print = print, time = time, CreateFrame = CreateFrame }
 
 local UI = { "Theme", "Panel", "PinView", "AuctionView", "BuyView", "PriceView", "DiscoveryView", "SellView",
-  "ProfitView", "KeepView", "TrackerBar", "DungeonBar", "DungeonView", "MinimapButton" }
+  "ProfitView", "KeepView", "TrackerBar", "DungeonBar", "DungeonView", "ProfessionsView", "MinimapButton" }
 
 -- Glyph widths in em, estimated for Friz Quadrata: the font itself is not available here, so they are on the wide
 -- side (0.52 em on average for English text; Arial Narrow is about 0.41).
@@ -3218,4 +3218,215 @@ test("professions as the client names them: skin and fish farms, a recipe, the h
   has(panel(), "Stratholme")
   has(panel(), "Show ")
   tallest(m, "farming with a dungeon")
+end)
+
+local function professions()
+  return named("CoinwiseProfessions")
+end
+
+-- The filled world with the professions given, and the window open.
+local function trades(skills, lines)
+  local ns, m = boot()
+  fill(ns, m)
+  local char = ns.App.char()
+  if skills then char.professions, char.skillLines = skills, lines or {} end
+  ns.ProfessionsView.toggle()
+  m.wait()
+  return ns, m, char
+end
+
+-- Leaves the potion as the only play, so that it heads the panel.
+local function onlyPotion(ns, char)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  for id = 3, 7 do market.latest[id] = nil end
+  char.recipes[101] = nil
+  ns.Events.fire("DATA_CHANGED")
+end
+
+local function pickTrade(m, name)
+  for _, row in ipairs(rows(professions())) do
+    if row.item.key == name then row.scripts.OnClick(row) end
+  end
+  m.wait()
+end
+
+test("the panel opens the professions window in both modes, away from the auction house, and Escape closes it", function()
+  local ns, m = boot()
+  fill(ns, m)
+  ns.Panel.toggle()
+  m.wait()
+  for _, mode in ipairs({ "In town", "Farming" }) do
+    click(panel(), mode)
+    m.wait()
+    layout(panel(), "button " .. mode)
+    click(panel(), "Professions")
+    m.wait()
+    eq(professions():IsShown(), true)
+    click(panel(), "Professions")
+    eq(professions():IsShown(), false)
+  end
+  local escape = false
+  for _, name in ipairs(UISpecialFrames) do escape = escape or name == "CoinwiseProfessions" end
+  eq(escape, true)
+end)
+
+test("every profession is listed with its best play, and one not read says how to read it", function()
+  local _, m = trades()
+  local list = rows(professions())
+  eq({ #list, list[1].item.key, list[2].item.key }, { 2, "Alchemy", "Cooking" })
+  has(professions(), "Alchemy")
+  has(professions(), "Best plays now")
+  has(professions(), "Not read yet")
+  has(professions(), "Profit is after the auction cut.")
+  has(professions(), "Scanned 12 min ago")
+  layout(professions(), "filled")
+  pickTrade(m, "Cooking")
+  has(professions(), "Open Cooking once so Coinwise can read your recipes.")
+  layout(professions(), "unread")
+end)
+
+test("Show plan opens the panel for the top craft, and the auction view while the auction house is open", function()
+  local ns, m, char = trades()
+  onlyPotion(ns, char)
+  m.wait()
+  click(professions(), "Show plan")
+  m.wait()
+  eq({ panel():IsShown(), ns.App.db.settings.mode }, { true, "town" })
+  has(panel(), "Craft")
+  m.openAH()
+  click(professions(), "Show plan")
+  m.wait()
+  has(auction(), "For " .. LONG)
+  layout(professions(), "with the auction house open")
+end)
+
+test("a craft the panel has no page for is pinned, and the pin is then shown", function()
+  local ns, m, char = trades()
+  onlyPotion(ns, char)
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  db.items[8] = { name = "Small Potion", vendor = 1, stack = 20, bind = 0, commodity = true }
+  market.latest[8] = { t = m.now, qty = 50, tiers = { { 2000000, 50 } } }
+  char.recipes[102] = { id = 102, name = "Small", profession = "Alchemy", itemID = 8, min = 1, max = 1,
+    reagents = { { 2, 1 } } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "Small Potion")
+  click(professions(), "Pin")
+  m.wait()
+  eq(ns.Pins.get().itemID, 8)
+  eq(panel():IsShown(), true)
+  has(professions(), "Your pinned plan.")
+  layout(professions(), "pinned")
+end)
+
+test("a gathering profession offers Map where the place is known, else Start", function()
+  local ns, m = trades({ Skinning = 300 })
+  has(professions(), "Skinning")
+  has(professions(), "Not measured yet.")
+  assert(button(professions(), "Map") or button(professions(), "Start"), "no farm button")
+  layout(professions(), "skinning")
+  ns.App.db.customFarms.a = { key = "a", kind = "skin", skill = 1, name = "Devilsaurs", zone = "Durotar", x = 10, y = 20,
+    min = 40, max = 40, elite = true, group = true, drops = { 4306 }, reported = { low = 45, high = 50, when = "Dec 2026" } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "45-50g an hour")
+  has(professions(), "Others report this (Dec 2026). Elite, bring a group.")
+  click(professions(), "Map")
+  m.wait()
+  eq(m.count("SetUserWaypoint"), 1)
+  has(professions(), "Pin set on your map.")
+  layout(professions(), "reported farm")
+  ns.App.db.farms.a = { runs = 3, seconds = 3600, kills = 9, money = 380000, loot = {} }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "an hour, yours")
+  has(professions(), "Your own result, 3 runs.")
+  layout(professions(), "measured farm")
+end)
+
+test("a craft that nearly pays is named with the price its material has to reach", function()
+  local ns, m, char = trades()
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  db.items[8] = { name = "Wicked Leather Gauntlets of the Very Long Name", vendor = 1, stack = 20, bind = 0,
+    commodity = true }
+  market.latest[8] = { t = m.now, qty = 50, tiers = { { 1450000, 50 } } }
+  char.recipes[102] = { id = 102, name = "Near", profession = "Alchemy", itemID = 8, min = 1, max = 1,
+    reagents = { { 2, 1 } } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "Nearly pays")
+  has(professions(), "Pays if " .. LONG .. " reagent drops to ")
+  layout(professions(), "nearly")
+end)
+
+test("nothing paying, no scan and an old scan each say what to do, with the scan button", function()
+  local ns, m = trades({ Alchemy = 100 })
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.lastScan = m.now - 3 * 86400 - 60
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "3 days old, scan again")
+  has(professions(), "These prices are old.")
+  layout(professions(), "old scan")
+  market.latest = {}
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "Nothing pays today")
+  has(professions(), "Scan again later.")
+  has(professions(), "Open the auction house to scan.")
+  assert(button(professions(), "Scan"), "no scan button")
+  layout(professions(), "nothing pays")
+  market.lastScan = nil
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "No scan yet")
+  has(professions(), "Scan at the auction house first.")
+  layout(professions(), "no scan")
+end)
+
+test("without a profession the window says so", function()
+  local _, m = trades({})
+  has(professions(), "No professions found.")
+  layout(professions(), "no professions")
+end)
+
+test("six professions with long German names and large sums fit a small screen", function()
+  local names = { "Außergewöhnliche Lederverarbeitungskunst", "Kürschnerei", "Kochkunst", "Angeln", "Erste Hilfe",
+    "Alchemie" }
+  local skills = {}
+  for _, name in ipairs(names) do skills[name] = 300 end
+  local ns, m, char = trades(skills, { [names[1]] = 165, ["Kürschnerei"] = 393, ["Angeln"] = 356 })
+  local db = ns.App.db
+  db.items[1].name = "Hervorragender Umhang der unermesslichen Erneuerung des Smaragdgrünen Traums"
+  db.items[2].name = "Traumblattblüten des Smaragdgrünen Traums der Schneidermeisterin"
+  char.recipes[100].profession, char.recipes[101].profession = names[1], names[1]
+  db.farms.a = { runs = 3, seconds = 3600, kills = 9, money = 900000000, loot = {} }
+  db.customFarms.a = { key = "a", kind = "skin", skill = 1, zone = "Östliche Pestländer",
+    name = "Teufelssaurier an den Ausläufern des Kraters", min = 40, max = 40, elite = true, group = true,
+    drops = { 4306 } }
+  UIParent.h = 540
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  for _, name in ipairs(names) do
+    pickTrade(m, name)
+    layout(professions(), "German " .. name)
+    assert(professions().h * professions().scale <= UIParent.h - 20 + 0.01, "off the screen " .. name)
+  end
+end)
+
+test("a hidden professions window works nothing out", function()
+  local ns, m = trades()
+  ns.ProfessionsView.toggle()
+  local calls, list = 0, ns.Trades.list
+  ns.Trades.list = function(args)
+    calls = calls + 1
+    return list(args)
+  end
+  ns.Events.fire("DATA_CHANGED")
+  for _ = 1, 40 do m.wait(1) end
+  eq(calls, 0)
+  ns.ProfessionsView.toggle()
+  eq(calls, 1)
+  for _ = 1, 10 do m.wait(1) end
+  eq(calls, 1)
 end)

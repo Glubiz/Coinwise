@@ -11,13 +11,13 @@ local GATHERING = { [182] = true, [356] = true, [393] = true, Herbalism = true, 
 local openName
 
 local function readSkills()
-  local skills, lines = {}, {}
+  local skills, lines, icons = {}, {}, {}
   for _, index in pairs({ GetProfessions() }) do
-    local name, _, rank, _, _, _, line = GetProfessionInfo(index)
-    skills[name], lines[name] = rank, line
+    local name, icon, rank, _, _, _, line = GetProfessionInfo(index)
+    skills[name], lines[name], icons[name] = rank, line, icon
   end
   local char = ns.App.char()
-  char.professions, char.skillLines = skills, lines
+  char.professions, char.skillLines, char.skillIcons = skills, lines, icons
 end
 
 local function reagentsOf(schematic)
@@ -85,13 +85,9 @@ local function read()
   ns.Events.fire("DATA_CHANGED")
 end
 
--- Which profession windows still have to be opened, or nil.
-function Professions.hint()
+-- The professions whose window still has to be opened, by name.
+function Professions.unread()
   local char = ns.App.char()
-  if not next(char.professions) then
-    if next(char.recipes) then return nil end
-    return "Open your profession window once so Coinwise can read your recipes."
-  end
   local opened, lines = {}, char.skillLines or {}
   for name in pairs(char.read or {}) do opened[name] = true end
   for _, recipe in pairs(char.recipes) do
@@ -101,6 +97,17 @@ function Professions.hint()
   for _, name in ipairs(ns.Stats.sortedKeys(char.professions)) do
     if not opened[name] and not GATHERING[lines[name] or name] then unread[#unread + 1] = name end
   end
+  return unread
+end
+
+-- Which profession windows still have to be opened, or nil.
+function Professions.hint()
+  local char = ns.App.char()
+  if not next(char.professions) then
+    if next(char.recipes) then return nil end
+    return "Open your profession window once so Coinwise can read your recipes."
+  end
+  local unread = Professions.unread()
   local last = table.remove(unread)
   if not last then return nil end
   if unread[1] then last = table.concat(unread, ", ") .. " and " .. last end

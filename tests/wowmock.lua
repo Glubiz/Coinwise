@@ -4,7 +4,7 @@ local Mock = {}
 local SERVICES = { "Events", "Items", "ScanLog", "Scanner", "Buyer", "Professions", "Mail", "Waypoint", "LootTracker",
   "Merchant", "Dungeon", "DungeonRuns", "App", "Pins" }
 local CORE = { "Stats", "Format", "Ladder", "History", "Patterns", "Pricing", "Deals", "Farms", "Session", "Runs",
-  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns", "Pin" }
+  "Ranker", "Scout", "DB", "Holdings", "Ledger", "Seller", "Keep", "Cooldowns", "Pin", "Trades" }
 
 local function install(m)
   local frames = {}
