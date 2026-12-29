@@ -407,7 +407,7 @@ local function drawDetail(P, item)
   w.limit:SetText(limit)
   w.figures:SetPlay(play)
   local note = Theme.figuresNote(play)
-  if LIMITS[play.limitWhy] then note = (note == "" and "" or note .. " ") .. play.limitWhy end
+  if LIMITS[play.limitWhy] or play.under then note = (note == "" and "" or note .. " ") .. play.limitWhy end
   w.note:SetText(note)
   w.sure:SetText(Theme.coins(play.sure))
   local below = w.limit:GetStringHeight() + 10 + 24 + Theme.FIGURES_HEIGHT + 8 +

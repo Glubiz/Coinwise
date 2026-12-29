@@ -11,6 +11,16 @@ Cooldowns.TRANSMUTES = { [11479] = true, [11480] = true, [17187] = true, [17559]
 Cooldowns.SHAKER = 15846
 Cooldowns.SALT = { itemID = 15409, min = 1, reagents = { { 8150, 1 } } }
 
+-- A recipe saved before its ID was known as a transmute counts too.
+function Cooldowns.has(recipe)
+  return recipe.cooldown or Cooldowns.TRANSMUTES[recipe.id] == true
+end
+
+-- A transmute saved as a normal recipe has never had its cooldown read.
+function Cooldowns.unread(recipe)
+  return recipe.unread or not recipe.cooldown and Cooldowns.TRANSMUTES[recipe.id] == true
+end
+
 -- What one use earns: nil without a price for it or its materials, false when it does not pay.
 local function profit(P, recipe)
   local needs = {}
@@ -35,12 +45,12 @@ local function groups(char, current, now)
       local recipe = char.recipes[recipeID]
       local professions = char.professions
       local known = not recipe.profession or not next(professions) or professions[recipe.profession] ~= nil
-      if recipe.cooldown and known then
+      if Cooldowns.has(recipe) and known then
         local transmute = Cooldowns.TRANSMUTES[recipeID] or (recipe.name or ""):find("^Transmute")
         local group = transmute and "transmute" or recipeID
         shared[group] = shared[group] or {}
         table.insert(shared[group], recipe)
-        if recipe.unread or (char.cooldowns[recipeID] or 0) > now then cooling[group] = true end
+        if Cooldowns.unread(recipe) or (char.cooldowns[recipeID] or 0) > now then cooling[group] = true end
       end
     end
   end

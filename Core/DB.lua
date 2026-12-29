@@ -83,6 +83,8 @@ function DB.trim(db, day, now)
     if char.profit then ns.Ledger.trim(char.profit, day, now) end
     ns.Keep.repair(char)
     ns.Runs.mend(char)
+    if type(char.read) ~= "table" then char.read = nil end
+    if type(char.salt) ~= "table" or type(char.salt.ready) ~= "number" then char.salt = nil end
     if char.pin and not ns.Pin.valid(char.pin) then char.pin = nil end
   end
   if type(db.dungeonBosses) ~= "table" then db.dungeonBosses = {} end

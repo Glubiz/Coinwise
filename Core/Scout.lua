@@ -35,7 +35,7 @@ local function recipesByItem(recipes)
   local byItem = {}
   for _, recipeID in ipairs(ns.Stats.sortedKeys(recipes)) do
     local recipe = recipes[recipeID]
-    if not recipe.cooldown then byItem[recipe.itemID] = byItem[recipe.itemID] or recipe end
+    if not ns.Cooldowns.has(recipe) then byItem[recipe.itemID] = byItem[recipe.itemID] or recipe end
   end
   return byItem
 end
@@ -45,7 +45,7 @@ local function ownPlays(a)
   local plays = {}
   for _, recipeID in ipairs(ns.Stats.sortedKeys(a.char.recipes)) do
     local recipe = a.char.recipes[recipeID]
-    if not recipe.cooldown and price(a.P, recipe.itemID) then
+    if not ns.Cooldowns.has(recipe) and price(a.P, recipe.itemID) then
       plays[#plays + 1] = ns.Deals.craft(a.P, recipe)
     end
   end
@@ -191,7 +191,7 @@ end
 
 local function chain(a, recipe)
   local yield = recipe.min or 1
-  local unit = not recipe.cooldown and price(a.P, recipe.itemID)
+  local unit = not ns.Cooldowns.has(recipe) and price(a.P, recipe.itemID)
   if not unit then return end
   local anyMakeable = false
   for _, reagent in ipairs(recipe.reagents) do anyMakeable = anyMakeable or makeable(a, recipe, reagent[1]) ~= nil end

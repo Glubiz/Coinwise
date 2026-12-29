@@ -101,11 +101,27 @@ local function testFits(P, itemID, units, cash, sunk)
   return P:fits(itemID, units, cash, sunk)
 end
 
+-- The units about two days of demand take in.
+local function absorbed(P, itemID, units)
+  return math.min(units, math.floor(2 * P:demand(itemID)))
+end
+
+-- For a craft beyond demand only those count as sold, less the deposit on every unit.
+local function slowSale(P, itemID, unit, units)
+  return P:net(itemID, unit, absorbed(P, itemID, units), false, 0) - P:deposit(itemID, units)
+end
+
+local function daily(demand)
+  if demand < 1 then return "less than 1 sells" end
+  local whole = math.floor(demand)
+  return "about " .. whole .. (whole == 1 and " sells" or " sell")
+end
+
 -- Auction sale of a batch: the rows of the sum, and the copper expected back.
-local function auctionSale(P, itemID, unit, units)
+local function auctionSale(P, itemID, unit, units, net)
   local gross = unit * units
   local cut = math.floor(gross * P.cut)
-  local net = P:net(itemID, unit, units)
+  net = net or P:net(itemID, unit, units)
   local sum = {
     { label = "Sales at " .. money(unit) .. " each", copper = gross },
     { label = "Auction house cut", copper = -cut },
@@ -247,24 +263,30 @@ function Deals.craft(P, recipe, opts)
   local demand, open = P:demand(itemID), P:wanted(itemID)
   local wanted = math.floor(open / yield)
   -- Demand under one craft's yield allows one, while you hold none of it.
-  if wanted == 0 and demand > 0 and P:held(itemID) == 0 then wanted = 1 end
+  local under = wanted == 0 and demand > 0 and P:held(itemID) == 0
+  if under then wanted = 1 end
   if wanted < limit then
-    limit, why = wanted, "Demand: about " .. math.floor(demand) .. " sell a day."
+    limit, why = wanted, "Demand: " .. daily(demand) .. " a day."
+    if under then why = "Makes " .. yield .. ", " .. daily(demand) .. " a day." end
     if open < demand then why = why .. " What you already have or listed counts against it." end
   end
 
   -- The least deposit is paid once, so the batch has to earn it and not the first craft.
   local crafts, basket, _, limitWhy = batch(P, recipe, limit, why, function(n)
+    if under then return slowSale(P, itemID, unit, n * yield) end
     return P:net(itemID, unit, n * yield, false, P:stepDeposit(itemID, n * yield))
   end, function(n, cash, sunk)
     return P:fits(itemID, n * yield, cash, sunk, true)
   end)
   if crafts == 0 then return nil end
 
-  local sum, worth = auctionSale(P, itemID, unit, crafts * yield)
+  local units, value = crafts * yield, nil
+  if under then units, value = absorbed(P, itemID, units), slowSale(P, itemID, unit, units) end
+  local sum, worth = auctionSale(P, itemID, unit, units, value)
   if not Deals.pays(worth - basket.cost, basket.cost) then return nil end
   return craftPlay(P, recipe, "craft", crafts, basket, {
     gain = worth - basket.cost, confidence = P:confidence(itemID), sum = sum, limitWhy = limitWhy, cut = P.cut,
+    under = under or nil, unit = unit,
     reason = "Sells for about " .. money(unit) .. " each on the auction house.",
   })
 end
@@ -508,8 +530,10 @@ function Deals.pinned(P, pin, recipe, have)
   local price = pin.toVendor and P:vendor(itemID) or nil
   local bought = ns.Pin.bought(pin, have)
   local k = recipe and craftable(pin, recipe, have) or nil
+  local slow = recipe and not pin.toVendor and P:demand(itemID) < pin.yield
   local function worth(units)
     if pin.toVendor then return price * units end
+    if slow and units > 0 then return slowSale(P, itemID, unit, units) end
     return P:net(itemID, unit, units)
   end
   local function refuse(why)
@@ -538,7 +562,7 @@ function Deals.pinned(P, pin, recipe, have)
     end
     -- As in a new plan, the least deposit is paid once, so the whole batch has to earn it and not the first craft.
     crafts, basket = paying(P, pin, recipe, k, function(n)
-      if pin.toVendor or n == 0 then return worth(n) end
+      if pin.toVendor or slow or n == 0 then return worth(n) end
       return P:net(itemID, unit, n, false, P:stepDeposit(itemID, n))
     end)
     if not crafts then return refuse(NO_LONGER) end
@@ -579,6 +603,8 @@ function Deals.pinned(P, pin, recipe, have)
   local sum
   if pin.toVendor then
     sum = { vendorRow(P, itemID, price, worth(units)) }
+  elseif slow then
+    sum = auctionSale(P, itemID, unit, absorbed(P, itemID, units), worth(units))
   else
     sum = auctionSale(P, itemID, unit, units)
   end
@@ -587,7 +613,7 @@ function Deals.pinned(P, pin, recipe, have)
     gain = gain, cost = basket.cost, cash = cash, buys = basket.buys, vendor = basket.vendor,
     owned = basket.owned, ownedCost = basket.ownedCost, vendorCost = basket.vendorCost, sum = sum, cut = P.cut,
     confidence = pin.toVendor and "vendor" or P:confidence(itemID), seconds = 60, town = true,
-    risk = risk,
+    risk = risk, unit = unit,
     title = P:name(itemID), reason = "For your pinned plan.",
     sure = Deals.sure(P, itemID, pin.toVendor and "vendor" or P:confidence(itemID)),
   }, nil, k
