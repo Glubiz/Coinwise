@@ -5,7 +5,8 @@ local Cooldowns = {}
 ns.Cooldowns = Cooldowns
 
 Cooldowns.TRANSMUTES = { [11479] = true, [11480] = true, [17187] = true, [17559] = true, [17560] = true,
-  [17561] = true, [17562] = true, [17563] = true, [17564] = true, [17565] = true, [17566] = true, [25146] = true }
+  [17561] = true, [17562] = true, [17563] = true, [17564] = true, [17565] = true, [17566] = true, [25146] = true,
+  [1317279] = true }
 -- The Salt Shaker is an item with its own cooldown, not a recipe.
 Cooldowns.SHAKER = 15846
 Cooldowns.SALT = { itemID = 15409, min = 1, reagents = { { 8150, 1 } } }

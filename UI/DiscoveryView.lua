@@ -123,7 +123,8 @@ local function draw()
   w.head:SetText(current.title)
   local tall = w.head:GetStringHeight()
   Theme.place(w.head, w.detail, 74, math.max(0, math.floor((60 - tall) / 2)))
-  w.per:SetText("Estimated profit " .. per(current))
+  local profession = current.play and current.play.profession
+  w.per:SetText("Estimated profit " .. per(current) .. (profession and ", " .. profession or ""))
   Theme.setGain(w.gain, current.gain)
   flow.y = math.max(60, tall) + 12
   flow.put(w.worth, 62, 12)

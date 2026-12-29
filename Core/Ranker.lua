@@ -4,7 +4,7 @@ local Ranker = {}
 ns.Ranker = Ranker
 
 -- One-unit tests of unproven vendor prices go below everything else, and only a few of them.
-local TESTS = 3
+local TESTS = 6
 
 local function better(a, b)
   if not a then return b end
@@ -49,9 +49,13 @@ local function shownTests(P, tests)
   local ordered, shown = {}, {}
   for _, test in pairs(cheapest) do ordered[#ordered + 1] = test end
   table.sort(ordered, byGph)
+  -- Together the tests also stay within the limit on unsold goods.
+  local room = math.max(0, P:room())
   for _, test in ipairs(ordered) do
     if #shown == TESTS then break end
-    if P:vendorSellable(test.itemID) then shown[#shown + 1] = test end
+    if test.cash <= room and P:vendorSellable(test.itemID) then
+      shown[#shown + 1], room = test, room - test.cash
+    end
   end
   return shown
 end
@@ -86,6 +90,9 @@ function Ranker.plays(args)
       end
     end
   end
+
+  local salt = char.salt
+  if salt then add(first, ns.Deals.cooldown(P, ns.Cooldowns.SALT, salt.ready, args.now)) end
 
   -- Both kinds of flip buy the same listings, so only the larger one is offered.
   for itemID in pairs(P.market.latest) do

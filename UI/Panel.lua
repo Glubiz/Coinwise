@@ -285,7 +285,7 @@ local function steps(P, play)
   end
   if play.recipeID then
     n = n + 1
-    step(n, play.itemID, "Craft " .. play.qty, "In your profession window", "Craft",
+    step(n, play.itemID, "Craft " .. play.qty, "In your " .. (play.profession or "profession") .. " window", "Craft",
       function() craft(play, play.qty) end)
   end
   local sale = Theme.coins(play.sum[1].label:gsub("^Sales at", "List at"))
@@ -323,9 +323,15 @@ end
 
 -- One block for every ready cooldown: this character's plan first, then the others. Answers whether it is open.
 local function readyBlock(P, result)
-  local rows = {}
-  for _, play in ipairs(result.first) do rows[#rows + 1] = { play = play } end
-  for _, other in ipairs(ns.App.cooldowns(true)) do rows[#rows + 1] = other end
+  local rows, shaker = {}, false
+  for _, play in ipairs(result.first) do
+    rows[#rows + 1] = { play = play }
+    shaker = shaker or not play.recipeID
+  end
+  for _, other in ipairs(ns.App.cooldowns(true)) do
+    -- A shaker already shown as a play is not listed again.
+    if not (shaker and other.current and other.salt) then rows[#rows + 1] = other end
+  end
   if not rows[1] then return false end
   local all = opened == "ready" and rows[2] ~= nil
   local crafts, others, shown = 0, 0, 0
@@ -339,8 +345,10 @@ local function readyBlock(P, result)
       frame.icon:SetItem(play.itemID)
       frame.title:SetText("Cooldown ready: " .. Theme.name(P, play.itemID))
       frame.detail:SetText(Theme.paint("Profit " .. Theme.money(play.gain), "profit") .. ", " .. Theme.outlay(play) ..
-        (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
-      action(frame.act, "Craft", function() craft(play, 1) end)
+        (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or "") ..
+        (play.recipeID and (play.profession and ", " .. play.profession or "") or ". Use your Salt Shaker."))
+      -- An addon cannot use an item for you.
+      action(frame.act, "Craft", play.recipeID and function() craft(play, 1) end or nil)
     else
       others = others + 1
       frame = w.ready[others]
@@ -394,6 +402,7 @@ local function otherOptions(P, result)
     line.icon:SetItem(play.itemID, play.qty)
     line.title:SetText(title(P, play))
     line.detail:SetText(ns.Format.duration(play.seconds) .. ", " .. Theme.outlay(play) ..
+      (play.profession and ", " .. play.profession or "") ..
       (Theme.unconfirmed(P, play) and ", vendor price not confirmed" or ""))
     Theme.setGain(line.gain, play.gain)
     putRow(line)
@@ -401,14 +410,10 @@ local function otherOptions(P, result)
 end
 
 local function town(P, result)
-  local top = result.ranked[1]
+  local top, hint = result.ranked[1], ns.Professions.hint()
   if not top then
-    if result.first[1] or ns.Keep.nothing(P.money, P.kept) then return end
-    local text = "Nothing pays after costs right now."
-    if not next(ns.App.char().recipes) then
-      text = text .. " Open your profession window once so Coinwise can read your recipes."
-    end
-    return flow.say(w.empty, text, 10)
+    if result.first[1] or ns.Keep.nothing(P.money, P.kept) then return flow.say(w.empty, hint, 10) end
+    return flow.say(w.empty, "Nothing pays after costs right now." .. (hint and " " .. hint or ""), 10)
   end
   local more = math.min(NEXT, #result.ranked - 1)
   if level >= 2 and opened == "options" and more > 0 then
@@ -433,6 +438,7 @@ local function town(P, result)
   if level < 1 then
     flow.say(w.why, why and Theme.coins(why), 4)
     flow.say(w.sure, Theme.coins(top.sure), 12)
+    flow.say(w.empty, hint, 8)
   else
     -- A warning about the money stays on screen.
     local unconfirmed = Theme.unconfirmed(P, top)
@@ -441,6 +447,7 @@ local function town(P, result)
     if shaky then flow.say(w.sure, Theme.coins(warning .. top.sure), 8) end
     local lines = {}
     for _, line in ipairs({ note ~= "" and note or nil, why, top.sure }) do lines[#lines + 1] = line end
+    lines[#lines + 1] = hint
     w.why_link.lines = lines
     Theme.place(w.why_link, window, PAD, flow.y)
     w.why_link:Show()

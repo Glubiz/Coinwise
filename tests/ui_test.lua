@@ -3036,3 +3036,53 @@ test("a vendor price that is not confirmed stays on screen when the panel folds"
   has(panel(), "The vendor price is not confirmed.")
   layout(panel(), "folded with a warning")
 end)
+
+test("a ready Salt Shaker shows once, as a play without a Craft button", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local function put(id, name, each)
+    ns.App.db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 100, tiers = { { each, 100 } } }
+  end
+  put(8150, "Deeprock Salt", 1000)
+  put(15409, "Refined Deeprock Salt", 100000)
+  market.lastScan = m.now
+  m.bags[15846] = 1
+  m.fire("BAG_UPDATE_DELAYED")
+  open(ns, m)
+  for _, text in ipairs({ "Cooldown ready: Refined Deeprock Salt", "Use your Salt Shaker." }) do has(panel(), text) end
+  local text = allText(panel())
+  assert(not text:find("Ready now", 1, true) and not text:find(" more\n"), text)
+  eq(button(panel(), "Craft"), nil)
+  has(auction(), "Buy 1 for your Salt Shaker.")
+  eq(button(auction(), "Pin this plan"), nil)
+  layout(panel(), "salt shaker")
+  layout(auction(), "salt shaker")
+end)
+
+test("plays name their profession, and unread windows are asked for beside them", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local function put(id, name, each)
+    ns.App.db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 100, tiers = { { each, 100 } } }
+  end
+  put(1, "Herb", 100)
+  put(2, "Potion", 100000)
+  put(3, "Elixir", 50000)
+  market.lastScan = m.now
+  local recipes = ns.App.char().recipes
+  for id = 2, 3 do
+    recipes[id] = { id = id, profession = "Alchemy", itemID = id, min = 1, max = 1, reagents = { { 1, 1 } } }
+  end
+  open(ns, m)
+  tells(panel(), "Open Cooking once so Coinwise can read your recipes.", m)
+  tells(panel(), "In your Alchemy window", m)
+  tells(panel(), ", spend 10s, Alchemy", m)
+  has(auction(), " with Alchemy. ")
+  layout(panel(), "profession")
+  ns.App.char().recipes = {}
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Nothing pays after costs right now. Open Alchemy and Cooking once")
+end)

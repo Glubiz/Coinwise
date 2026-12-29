@@ -160,7 +160,9 @@ local function action(P, state, step)
       function() say("Open any mailbox and take it.") end
   end
   if step.kind == "craft" then
-    return step.qty .. " to go, in your profession window", "Craft", function() craft(pin, step.qty) end
+    local recipe = ns.App.char().recipes[pin.recipeID]
+    return step.qty .. " to go, in your " .. (recipe and recipe.profession or "profession") .. " window", "Craft",
+      function() craft(pin, step.qty) end
   end
   return sellAction(state, step)
 end
