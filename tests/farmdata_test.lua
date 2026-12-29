@@ -40,3 +40,39 @@ test("every starter farm is well formed", function()
   eq(byKey["mob:feralas:chimaerok"].group, true)
   eq(#data >= 75 and #data <= 90, true, "catalogue size")
 end)
+
+local byKey = {}
+for _, f in ipairs(data) do byKey[f.key] = f end
+
+local function range(key)
+  local r = byKey[key].reported
+  return r and { r.low, r.high, r.estimated }
+end
+
+test("gathering farms among creatures are marked as needing kills", function()
+  local kills = {}
+  for _, f in ipairs(data) do
+    if f.kills then kills[#kills + 1] = f.key end
+  end
+  eq(kills, { "mine:western-plaguelands:weeping-cave", "mine:eastern-plaguelands:fungal-vale", "mine:winterspring:frostmaul" })
+  local giants = byKey["mine:winterspring:frostmaul"]
+  eq({ giants.elite, giants.group }, { true, true })
+end)
+
+test("reported ranges cover every figure", function()
+  eq(range("skin:hyjal:stags"), { 15, 60 })
+  eq(range("mob:eastern-plaguelands:plague-lake"), { 17, 70 })
+  eq(range("skin:winterspring:frostsabers"), { 23, 63 })
+  eq(range("skin:western-plaguelands:bears"), { 34, 60 })
+end)
+
+test("drops are what the farm itself gives", function()
+  eq(byKey["skin:winterspring:frostsabers"].drops, { 8170 })
+  eq(byKey["skin:western-plaguelands:bears"].drops, { 8170, 15419 })
+  eq({ byKey["fish:darkshore:schools"].drops, range("fish:darkshore:schools") }, { { 6358 } })
+end)
+
+test("low farms in one side's starting or home zones name that side", function()
+  local home = { Westfall = "Alliance", Darkshore = "Alliance", ["The Barrens"] = "Horde", Durotar = "Horde" }
+  for _, f in ipairs(data) do eq(f.faction, home[f.zone], f.key) end
+end)

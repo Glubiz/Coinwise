@@ -104,11 +104,12 @@ end
 
 local function reachable(farm, ctx)
   local level = ctx.level or 0
+  if farm.faction and ctx.faction and farm.faction ~= ctx.faction then return false end
   if farm.kind ~= "mob" then
     local rank = Farms.skill(ctx, GATHERING[farm.kind])
     if not rank or rank < farm.skill then return false end
-    -- Skinning needs the kill, so it follows the mob rules below; the rest only needs a zone you can walk.
-    if farm.kind ~= "skin" then return farm.min <= level + 5 end
+    -- Skinning and `kills` farms follow the mob rules below; the rest only needs a zone you can walk.
+    if farm.kind ~= "skin" and not farm.kills then return farm.min <= level + 5 end
   end
   if farm.elite and not farm.group then return farm.max <= level - 5 end
   return farm.max <= level + 1

@@ -18,6 +18,7 @@ own farms by estimated gold per hour, from the prices you scan yourself.
   place, its row says what others report an hour, or what was estimated where nobody timed it, and which of your
   professions use the loot. Elite places for a group say so.
 - A dungeon with 3 finished runs of your own stands among your farms in the Farming view, and opens **Dungeon runs**.
+  It is shown only to a character who has finished it.
 - **Dungeons** in the panel's Farming view: average gold and time per run and gold per hour for each dungeon. A run
   starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material

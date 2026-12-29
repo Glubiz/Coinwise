@@ -3053,10 +3053,10 @@ test("an unmeasured farm shows what others report, until you have measured it", 
   ns.Panel.toggle()
   m.wait()
   local first = ns.App.plays().worthTrying[1].farm
-  eq(first.key, "skin:winterspring:frostsabers")
-  local report = "Others report about 63g an hour (Nov 2026). Yours may differ."
+  eq(first.key, "skin:western-plaguelands:bears")
+  local report = "Others report 34-60g an hour (Nov 2026). Yours may differ."
   tells(panel(), report)
-  tells(panel(), "Also good for your Leatherworking, Cooking.")
+  tells(panel(), "Also good for your Leatherworking.")
   layout(panel(), "reported farms")
   eq(#ns.App.plays().ranked, 0)
   ns.App.db.farms[first.key] = { runs = 1, seconds = 900, kills = 10, money = 100, loot = {} }
@@ -3080,7 +3080,7 @@ test("Show 3 more goes through the farms worth trying and starts over, also afte
   for i = 1, 7 do all[i] = ns.FarmData[i] end
   ns.FarmData = all
   m.level = 16
-  for _, farm in ipairs(all) do farm.min, farm.max, farm.name = 11, 14, "Place " .. farm.key end
+  for _, farm in ipairs(all) do farm.min, farm.max, farm.name, farm.faction = 11, 14, "Place " .. farm.key, nil end
   ns.Panel.toggle()
   m.wait()
   eq(tried(ns), { 1, 2, 3 })
@@ -3218,4 +3218,26 @@ test("professions as the client names them: skin and fish farms, a recipe, the h
   has(panel(), "Stratholme")
   has(panel(), "Show ")
   tallest(m, "farming with a dungeon")
+end)
+
+test("the panel knows the player's side", function()
+  local ns = boot()
+  eq(ns.App.context().faction, "Horde")
+end)
+
+test("a dungeon is suggested only to a character who has run it", function()
+  local ns, m = skinner()
+  gear(m)
+  for _ = 1, 3 do dungeonRun(ns, m, "Stratholme", 329, 5000000) end
+  local function suggested()
+    m.advance(1)
+    for _, play in ipairs(ns.App.plays("farm", 120).ranked) do
+      if play.dungeon then return true end
+    end
+    return false
+  end
+  eq(suggested(), true)
+  _G.UnitName = function() return "Alt" end
+  eq(suggested(), false)
+  eq(#ns.DungeonRuns.dungeons(), 1)
 end)
