@@ -63,7 +63,15 @@ test("reported ranges cover every figure", function()
   eq(range("skin:hyjal:stags"), { 15, 60 })
   eq(range("mob:eastern-plaguelands:plague-lake"), { 17, 70 })
   eq(range("skin:winterspring:frostsabers"), { 23, 63 })
-  eq(range("skin:western-plaguelands:bears"), { 34, 60 })
+  eq(range("skin:western-plaguelands:bears"), { 18, 60 })
+  local widened = {
+    ["herb:burning-steppes:dreamfoil"] = { 33, 80, true }, ["herb:swamp-of-sorrows:blindweed"] = { 20, 98, true },
+    ["mine:eastern-plaguelands:fungal-vale"] = { 10, 86 }, ["skin:burning-steppes:dragonkin"] = { 12, 55 },
+    ["mob:azshara:legashi"] = { 10, 65 }, ["mob:felwood:jadefire-run"] = { 10, 50 }, ["mob:felwood:entropic"] = { 13, 30 },
+    ["mob:arathi:inner-binding"] = { 15, 16, true }, ["mob:arathi:east-binding"] = { 15, 16, true },
+    ["skin:burning-steppes:firetail"] = { 25, 26, true }, ["fish:azshara:elemental-water"] = { 27, 28, true },
+  }
+  for key, expected in pairs(widened) do eq(range(key), expected, key) end
 end)
 
 test("drops are what the farm itself gives", function()
@@ -73,6 +81,13 @@ test("drops are what the farm itself gives", function()
 end)
 
 test("low farms in one side's starting or home zones name that side", function()
-  local home = { Westfall = "Alliance", Darkshore = "Alliance", ["The Barrens"] = "Horde", Durotar = "Horde" }
+  local home = { ["Elwynn Forest"] = "Alliance", Westfall = "Alliance", Darkshore = "Alliance", ["The Barrens"] = "Horde", Durotar = "Horde" }
   for _, f in ipairs(data) do eq(f.faction, home[f.zone], f.key) end
+end)
+
+test("a new Alliance character has a herb and an ore farm", function()
+  local herb, ore = byKey["herb:elwynn:silverleaf"], byKey["mine:elwynn:copper"]
+  eq({ herb.kind, herb.zone, herb.min, herb.max, herb.skill, herb.drops }, { "herb", "Elwynn Forest", 1, 10, 1, { 2447, 765 } })
+  eq({ ore.kind, ore.zone, ore.min, ore.max, ore.skill, ore.drops }, { "mine", "Elwynn Forest", 1, 10, 1, { 2770 } })
+  eq({ herb.reported, ore.reported }, {})
 end)

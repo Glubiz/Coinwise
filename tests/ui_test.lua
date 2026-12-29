@@ -3053,10 +3053,10 @@ test("an unmeasured farm shows what others report, until you have measured it", 
   ns.Panel.toggle()
   m.wait()
   local first = ns.App.plays().worthTrying[1].farm
-  eq(first.key, "skin:western-plaguelands:bears")
-  local report = "Others report 34-60g an hour (Nov 2026). Yours may differ."
+  eq(first.key, "skin:silithus:stonelash")
+  local report = "Others report 27-50g an hour (Dec 2026). Yours may differ."
   tells(panel(), report)
-  tells(panel(), "Also good for your Leatherworking.")
+  tells(panel(), "Also good for your First Aid, Leatherworking, Cooking.")
   layout(panel(), "reported farms")
   eq(#ns.App.plays().ranked, 0)
   ns.App.db.farms[first.key] = { runs = 1, seconds = 900, kills = 10, money = 100, loot = {} }
