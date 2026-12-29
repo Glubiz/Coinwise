@@ -390,7 +390,10 @@ local function drawDetail(P, item)
   if play.kind == "vendorflip" then
     aim = "Buy " .. buy.qty .. (Theme.unconfirmed(P, play) and " to try at a vendor. " or " to sell to a vendor. ")
   elseif play.recipeID then
-    aim = "Buy " .. buy.qty .. " to craft " .. play.qty .. " " .. Theme.name(P, play.itemID) .. ". "
+    aim = "Buy " .. buy.qty .. " to craft " .. play.qty .. " " .. Theme.name(P, play.itemID) ..
+      (play.profession and " with " .. play.profession or "") .. ". "
+  elseif play.kind == "cooldown" then
+    aim = "Buy " .. buy.qty .. " for your Salt Shaker. "
   end
   flow.say(w.why, Theme.coins(aim .. play.reason), 10)
 
@@ -433,7 +436,8 @@ local function drawDetail(P, item)
   flow.put(w.listed, w.listed:GetHeight(), 8)
   flow.put(w.limit, w.limit:GetStringHeight(), 10)
   Theme.place(w.pin, w.detail, w.detail:GetWidth() - 140, flow.y - 3)
-  w.pin:SetShown(play.id ~= "pin")
+  -- A pin follows buying and recipes, not the Salt Shaker.
+  w.pin:SetShown(play.id ~= "pin" and (play.kind ~= "cooldown" or play.recipeID ~= nil))
   flow.put(w.planTitle, 18, 6)
   flow.put(w.figures, Theme.FIGURES_HEIGHT, 8)
   flow.say(w.note, note)
@@ -529,9 +533,8 @@ local function drawBuy()
   if nothing then text = nothing end
   if mail then text = mail .. "\n" .. text end
   if w.message then text = w.message .. " " .. text end
-  if not next(ns.App.char().recipes) then
-    text = text .. " Open your profession window once so Coinwise can read your recipes."
-  end
+  local hint = ns.Professions.hint()
+  if hint then text = text .. " " .. hint end
   w.none:SetText(text)
 end
 

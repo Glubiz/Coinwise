@@ -517,8 +517,8 @@ test("the game is only asked about the tests that are shown", function()
   local asked = {}
   local unpriced = setmetatable({}, { __index = function(_, id) asked[id] = true end })
   local P = carrying(w, nil, { unpriced = unpriced })
-  eq(#w.ns.Ranker.plays({ P = P, mode = "town", now = h.NOW }).ranked, 3)
-  eq(asked, { [8] = true, [9] = true, [10] = true })
+  eq(#w.ns.Ranker.plays({ P = P, mode = "town", now = h.NOW }).ranked, 6)
+  eq(asked, { [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true })
 end)
 
 test("a paid price never beats a lower claim, and shared IDs stay at one unit", function()

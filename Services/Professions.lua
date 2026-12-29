@@ -6,15 +6,18 @@ ns.Professions = Professions
 -- Enum.CraftingReagentType.Basic
 local BASIC = 1
 local MOONCLOTH = 18560
+-- Nothing to read for gathering. By skill line ID (Herbalism, Fishing, Skinning), by name where the client gives none.
+local GATHERING = { [182] = true, [356] = true, [393] = true, Herbalism = true, Fishing = true, Skinning = true }
 local openName
 
 local function readSkills()
-  local skills = {}
+  local skills, lines = {}, {}
   for _, index in pairs({ GetProfessions() }) do
-    local name, _, rank = GetProfessionInfo(index)
-    skills[name] = rank
+    local name, _, rank, _, _, _, line = GetProfessionInfo(index)
+    skills[name], lines[name] = rank, line
   end
-  ns.App.char().professions = skills
+  local char = ns.App.char()
+  char.professions, char.skillLines = skills, lines
 end
 
 local function reagentsOf(schematic)
@@ -75,8 +78,33 @@ local function read()
   openName = ownProfession()
   if not openName or C_TradeSkillUI.IsDataSourceChanging() then return end
   local char = ns.App.char()
-  for _, id in ipairs(C_TradeSkillUI.GetFilteredRecipeIDs()) do readRecipe(char, id) end
+  local ids = C_TradeSkillUI.GetFilteredRecipeIDs()
+  for _, id in ipairs(ids) do readRecipe(char, id) end
+  char.read = char.read or {}
+  if #ids > 0 then char.read[openName] = true end
   ns.Events.fire("DATA_CHANGED")
+end
+
+-- Which profession windows still have to be opened, or nil.
+function Professions.hint()
+  local char = ns.App.char()
+  if not next(char.professions) then
+    if next(char.recipes) then return nil end
+    return "Open your profession window once so Coinwise can read your recipes."
+  end
+  local opened, lines = {}, char.skillLines or {}
+  for name in pairs(char.read or {}) do opened[name] = true end
+  for _, recipe in pairs(char.recipes) do
+    if recipe.profession then opened[recipe.profession] = true end
+  end
+  local unread = {}
+  for _, name in ipairs(ns.Stats.sortedKeys(char.professions)) do
+    if not opened[name] and not GATHERING[lines[name] or name] then unread[#unread + 1] = name end
+  end
+  local last = table.remove(unread)
+  if not last then return nil end
+  if unread[1] then last = table.concat(unread, ", ") .. " and " .. last end
+  return "Open " .. last .. " once so Coinwise can read your recipes."
 end
 
 -- Call only from OnClick: crafting needs a hardware event.

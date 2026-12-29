@@ -3137,3 +3137,85 @@ test("a measured dungeon is a farming row that opens the Dungeon runs window on 
   click(panel(), "Open")
   assert(dungeons():IsShown(), "stays open")
 end)
+
+test("a ready Salt Shaker shows once, as a play without a Craft button", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local function put(id, name, each)
+    ns.App.db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 100, tiers = { { each, 100 } } }
+  end
+  put(8150, "Deeprock Salt", 1000)
+  put(15409, "Refined Deeprock Salt", 100000)
+  market.lastScan = m.now
+  m.bags[15846] = 1
+  m.fire("BAG_UPDATE_DELAYED")
+  open(ns, m)
+  for _, text in ipairs({ "Cooldown ready: Refined Deeprock Salt", "Use your Salt Shaker." }) do has(panel(), text) end
+  local text = allText(panel())
+  assert(not text:find("Ready now", 1, true) and not text:find(" more\n"), text)
+  eq(button(panel(), "Craft"), nil)
+  has(auction(), "Buy 1 for your Salt Shaker.")
+  eq(button(auction(), "Pin this plan"), nil)
+  layout(panel(), "salt shaker")
+  layout(auction(), "salt shaker")
+end)
+
+test("plays name their profession, and unread windows are asked for beside them", function()
+  local ns, m = boot()
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  local function put(id, name, each)
+    ns.App.db.items[id] = { name = name, stack = 20, bind = 0, commodity = true }
+    market.latest[id] = { t = m.now, checked = m.now, qty = 100, tiers = { { each, 100 } } }
+  end
+  put(1, "Herb", 100)
+  put(2, "Potion", 100000)
+  put(3, "Elixir", 50000)
+  market.lastScan = m.now
+  local recipes = ns.App.char().recipes
+  for id = 2, 3 do
+    recipes[id] = { id = id, profession = "Alchemy", itemID = id, min = 1, max = 1, reagents = { { 1, 1 } } }
+  end
+  open(ns, m)
+  tells(panel(), "Open Cooking once so Coinwise can read your recipes.", m)
+  tells(panel(), "In your Alchemy window", m)
+  tells(panel(), ", spend 10s, Alchemy", m)
+  has(auction(), " with Alchemy. ")
+  layout(panel(), "profession")
+  ns.App.char().recipes = {}
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(panel(), "Nothing pays after costs right now. Open Alchemy and Cooking once")
+end)
+
+test("professions as the client names them: skin and fish farms, a recipe, the hint and a dungeon all fit", function()
+  local ns, m = boot()
+  fill(ns, m)
+  gear(m)
+  m.level = 60
+  m.skills = { { "Alchimie", 300, 171 }, { "Kürschnerei", 300, 393 }, { "Angeln", 300, 356 }, { "Kochkunst", 300, 185 },
+    { "Erste Hilfe", 300, 129 } }
+  _G.GetProfessions = function() return 1, 2, nil, 3, 4, 5 end
+  m.fire("SKILL_LINES_CHANGED")
+  local char = ns.App.char()
+  eq(char.skillLines["Kürschnerei"], 393)
+  for _, recipe in pairs(char.recipes) do recipe.profession = "Alchimie" end
+  for _ = 1, 3 do dungeonRun(ns, m, "Stratholme", 329, 5000000) end
+  ns.App.db.settings.minutes = 120
+  ns.Panel.toggle()
+  m.wait()
+  local town = ns.App.plays().ranked[1]
+  assert(town and town.recipeID or ns.App.plays().first[1].recipeID, "a play from a recipe")
+  tells(panel(), "Open Erste Hilfe and Kochkunst once", m)
+  tallest(m, "town with recipes and the hint")
+  click(panel(), "Farming")
+  m.wait()
+  local kinds = {}
+  for _, try in ipairs(ns.App.plays().worthTrying) do kinds[try.farm.kind] = true end
+  eq({ kinds.skin, kinds.fish }, { true, true })
+  tells(panel(), "Frostsabers to Frostmaul Rock")
+  tells(panel(), "3 finished runs of your own.")
+  has(panel(), "Stratholme")
+  has(panel(), "Show ")
+  tallest(m, "farming with a dungeon")
+end)

@@ -5,6 +5,8 @@ own farms by estimated gold per hour, from the prices you scan yourself.
 
 - A panel with the best thing to do in town, or farms to run, for 30 minutes, 1 hour or 2 hours.
 - At the auction house: what to buy and why, price history with patterns, and discoveries from your own data.
+- Crafts from your own professions, each named by profession: smelting, bolts, leather, bandages, food, potions and
+  the rest. A ready Salt Shaker counts as one of them, shown under Ready now; you use it yourself.
 - What to do with the goods you hold: list them, wait, lower the price or sell them to a vendor.
 - **Pin this plan**: its steps (buy, collect, craft, sell) stay in the panel and tick themselves. You can tick them by
   hand too. Pinning buys nothing; each purchase is priced and confirmed as usual.
@@ -34,7 +36,8 @@ Put this folder in the `Interface/AddOns` folder of your Forever installation, n
 1. Open the auction house and press **Scan** (or type `/cw scan`). A scan can be made every 15 minutes. The game can
    take a minute or two to send the list, and the button counts the seconds. Keep the auction house open: the scan is
    saved once the list has not grown for 10 seconds, and closing before that saves no prices.
-2. Open your profession windows once, so your recipes are read.
+2. Open your profession windows once, so your recipes are read. Coinwise names the ones still to open; Herbalism,
+   Skinning and Fishing have none.
 3. Scan on a few different days. Price patterns need at least 3 to 5 days, weekly ones about 4 weeks.
 4. Type `/cw` or `/coinwise`, or click the coin button by the minimap, to open the panel. Drag the button to move it.
 
@@ -51,7 +54,8 @@ why a scan is slow.
 - The game's vendor prices are sometimes wrong, so Coinwise only suggests testing one until a vendor has paid you
   for the item in the last 7 days, at the price the game still shows.
 - Until you have sold an item yourself, a plan puts at most 10% of your gold at risk on it, and a test of a
-  vendor price at most 1%.
+  vendor price at most 1%. Up to six tests are shown, and no more than the unsold goods limit below leaves room for.
+- A recipe that makes more than usually sells in a day is offered as one craft, while you hold none of the product.
 - At most half your gold, carried and spent together, goes into unsold goods. Vendor sales a vendor has paid for
   before are exempt.
 - Selling advice is for 48 hours. Without the game's own deposit, 60% of the vendor price and at least 1s is counted.

@@ -219,6 +219,7 @@ local function craftPlay(P, recipe, kind, crafts, basket, fields)
     end
   end
   fields.kind, fields.recipeID, fields.itemID, fields.qty = kind, recipe.id, recipe.itemID, crafts
+  fields.profession = recipe.profession
   fields.title = "Craft " .. crafts .. " x " .. (P:name(recipe.itemID))
   if fields.test then fields.title = "Test first: craft " .. crafts .. " x " .. P:name(recipe.itemID) .. " and sell it to a vendor" end
   fields.seconds = crafts * castSeconds(recipe) + AUCTION_SECONDS
@@ -245,6 +246,8 @@ function Deals.craft(P, recipe, opts)
   local limit, why = craftLimit(recipe, opts)
   local demand, open = P:demand(itemID), P:wanted(itemID)
   local wanted = math.floor(open / yield)
+  -- Demand under one craft's yield allows one, while you hold none of it.
+  if wanted == 0 and demand > 0 and P:held(itemID) == 0 then wanted = 1 end
   if wanted < limit then
     limit, why = wanted, "Demand: about " .. math.floor(demand) .. " sell a day."
     if open < demand then why = why .. " What you already have or listed counts against it." end

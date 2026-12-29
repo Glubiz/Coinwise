@@ -168,7 +168,7 @@ local function install(m)
   _G.GetProfessions = function() return 1, nil, 2 end
   _G.GetProfessionInfo = function(i)
     local skill = m.skills[i]
-    return skill[1], nil, skill[2]
+    return skill[1], nil, skill[2], 300, 0, 0, skill[3]
   end
 
   _G.GetCurrentRegion = function() return 3 end
