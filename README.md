@@ -23,10 +23,11 @@ own farms by estimated gold per hour, from the prices you scan yourself.
   starts when you enter. Press **Complete** once at the last boss, and that boss ends the run by itself from then on.
 - **Professions** in the panel: every profession the character has, best first, with up to four plays each. Crafts
   come from the same plan as the panel, with the same amounts and limits; gathering professions get their farms.
-  **Show plan** opens the play where it already is, **Pin** pins one the panel has no page for, and **Map** marks a
-  farm. **Nearly pays** names up to two crafts that would pay if their main material fell, by 30% at most. It works
-  away from the auction house,
-  and a pinned plan has its own link to it, and to **Keep back**.
+  **Show plan** opens the play where it already is, **Pin** pins one the panel has no page for (**Replace plan**
+  while another pinned plan has a step left), and **Map** marks a farm. A play that sells what another plan already
+  sells is only named. **Nearly pays** names up to two crafts that would pay if you could buy their main material
+  cheaper, by 30% at most. It works away from the auction house, and a pinned plan has its own link to it, and to
+  **Keep back**.
 - **Keep back** in the panel: gold and items that are never spent, used or advised for sale, per character. A material
   you keep is not bought while you hold no more than that. Keeping more applies as you type; keeping less on Enter,
   Done or leaving the box. Escape brings the old amount back.

@@ -10,6 +10,8 @@ local PLAYS, NEARLY = 4, 2
 local BUTTON = 108
 
 local window, request, list, flow, detail, message, scanned
+-- Of this drawing: the pinned plan's state while it has a step to do, and why nothing can be bought.
+local running, held
 local w = { plays = {}, nearly = {} }
 
 local function amount(copper)
@@ -30,7 +32,8 @@ local function summary(trade)
   end
   if trade.status == "unread" then return trade.unread and "Not read yet" or "Cooldown not read" end
   if trade.status == "places" then return best.test and "A test to try" or "Places to try" end
-  if trade.status == "nothing" then return scanned and "Nothing pays today" or "No scan yet" end
+  if trade.status == "taken" then return "Used by another plan" end
+  if trade.status == "nothing" then return scanned and (held and "Buying is on hold" or "Nothing pays today") or "No scan yet" end
   if best.pin then return "Pinned plan" end
   if best.farm then return Theme.shortMoney(best.value) .. " an hour, yours", true end
   return amount(best.value) .. " now", true
@@ -141,25 +144,53 @@ local function showPanel(what)
   return function() ns.Panel.show(what) end
 end
 
--- Where a play is shown today; without such a place it is pinned, which shows its steps in the panel.
-local function planButton(entry, result)
-  local play = entry.play
-  if not entry.alternative then
-    if play.buys[1] and ns.Scanner.isOpen() then
-      return "Show plan", function() ns.AuctionView.show(play.buys[1].itemID, play.id) end
+-- The buy view leaves out a play that needs what a running pinned plan is buying.
+local function listed(play)
+  for _, own in ipairs((ns.AuctionView.pinnedBuys(running))) do
+    for _, buy in ipairs(play.buys) do
+      if buy.itemID == own.itemID then return false end
     end
-    if play.kind == "cooldown" then return "Show plan", showPanel("ready") end
-    if play == headline(result) then return "Show plan", showPanel() end
   end
-  return "Pin", function()
+  return true
+end
+
+-- Where a play is shown today; without such a place it is pinned, which shows its steps in the panel.
+local function way(play, result)
+  local shop = play.buys[1] ~= nil and ns.Scanner.isOpen()
+  if shop and listed(play) then
+    return "Show plan", function() ns.AuctionView.show(play.buys[1].itemID, play.id) end
+  end
+  if play.kind == "cooldown" then return "Show plan", showPanel("ready") end
+  if not shop and play == headline(result) then return "Show plan", showPanel() end
+  return running and "Replace plan" or "Pin", function()
     ns.Pins.pin(play)
     ns.Panel.show("pinned")
   end
 end
 
+-- The play as the plan has it now; nil when it is gone or its amount has changed.
+local function latest(play)
+  local result = ns.App.plays()
+  for _, plays in ipairs({ result.first, result.ranked }) do
+    for _, found in ipairs(plays) do
+      if found.id == play.id and found.qty == play.qty then return found, result end
+    end
+  end
+end
+
+-- A button acts on the plan as it is at the click, and only redraws when what it showed is gone.
+local function planButton(play, result)
+  local label = way(play, result)
+  return label, function()
+    local found, now = latest(play)
+    if not found then return request() end
+    local _, act = way(found, now)
+    act()
+  end
+end
+
 local function reason(P, entry)
   local play = entry.play
-  if entry.alternative then return "Another plan uses this too. Do only one." end
   if Theme.unconfirmed(P, play) then return "The vendor price is not confirmed." end
   if play.kind == "cooldown" then return "Ready now." end
   -- A craft beyond demand says how little of it sells.
@@ -175,7 +206,8 @@ local function planContent(P, entry, result)
   local title = play.title
   if play.kind == "cooldown" and not play.recipeID then title = "Use your Salt Shaker" end
   if play.kind == "cooldown" and play.recipeID then title = "Craft " .. name end
-  return play.itemID, title, amount(play.gain), reason(P, entry), planButton(entry, result)
+  local label, onClick = planButton(play, result)
+  return play.itemID, title, amount(play.gain), reason(P, entry), label, onClick
 end
 
 local function pinContent(P, pin)
@@ -235,6 +267,7 @@ local function fillPlay(card, style, itemID, title, figure, about, label, onClic
   local height = math.max(ROW_HEIGHT, y + card.reason:GetStringHeight() + 8)
   card:SetHeight(height)
   Theme.place(card.act, card, card:GetWidth() - BUTTON - 10, math.floor((height - 36) / 2))
+  card.act:SetShown(label ~= nil)
   card.act:SetStyle(style)
   card.act:SetLabel(label)
   card.act:SetScript("OnClick", onClick)
@@ -244,7 +277,7 @@ end
 local function fillNear(row, P, near)
   row.icon:SetItem(near.itemID)
   row.name:SetText(Theme.name(P, near.itemID))
-  row.about:SetText("Pays if " .. Theme.name(P, near.material) .. " drops to " ..
+  row.about:SetText("Pays if you can buy " .. Theme.name(P, near.material) .. " at " ..
     GetMoneyString(near.price, true) .. " or less.")
   local tall, small = row.name:GetStringHeight(), row.about:GetStringHeight()
   Theme.place(row.name, row, 46, 8)
@@ -259,13 +292,13 @@ local function nearly(P, trade)
   for _, id in ipairs(ns.Stats.sortedKeys(char.recipes)) do
     if char.recipes[id].profession == trade.name then recipes[#recipes + 1] = char.recipes[id] end
   end
-  local pin = ns.Pins.get()
-  return ns.Trades.nearly(P, recipes, pin and pin.itemID, { seconds = ns.App.db.settings.minutes * 60 })
+  return ns.Trades.nearly(P, recipes, running and running.pin.itemID, { seconds = ns.App.db.settings.minutes * 60 })
 end
 
 local function subtitle(trade)
   if trade.status == "unread" then return trade.unread and "Recipes not read yet" or "Cooldown not read yet" end
-  if trade.status == "nothing" then return scanned and "Nothing pays today" or "No scan yet" end
+  if trade.status == "taken" then return "Used by another plan" end
+  if trade.status == "nothing" then return scanned and (held and "Buying is on hold" or "Nothing pays today") or "No scan yet" end
   return "Best plays now"
 end
 
@@ -274,6 +307,7 @@ local function advice(trade, old)
   if trade.unread then return "Open " .. trade.name .. " once so Coinwise can read your recipes." end
   if not scanned then return "Scan at the auction house first.", true end
   if trade.status == "unread" then return "Open " .. trade.name .. " once so Coinwise can read its cooldowns." end
+  if trade.status == "nothing" and held then return held end
   if trade.status == "nothing" then return "Scan again later.", true end
   if old then return "These prices are old.", true end
 end
@@ -316,7 +350,9 @@ local function drawDetail(P, result, trade, old)
     card:Hide()
     if entry then
       local style = i == 1 and "accent" or "control"
-      if entry.pin then
+      if entry.taken then
+        fillPlay(card, style, entry.taken, Theme.name(P, entry.taken), nil, "Another plan already sells this item.")
+      elseif entry.pin then
         fillPlay(card, style, pinContent(P, entry.pin))
       elseif entry.farm then
         fillPlay(card, style, farmContent(P, entry))
@@ -342,10 +378,12 @@ end
 function View.draw()
   local P, result, char = ns.App.pricing(), ns.App.plays(), ns.App.char()
   scanned = P.market.lastScan ~= nil
+  local state = ns.Pins.state()
+  running, held = state and state.current and state or nil, Theme.limit(P)
   local unread = {}
   for _, name in ipairs(ns.Professions.unread()) do unread[name] = true end
   local trade = list.set(ns.Trades.list({ P = P, char = char, result = result, farms = ns.App.farms(),
-    own = ns.App.db.farms, ctx = ns.App.context(), unread = unread, pin = ns.Pins.get() }))
+    own = ns.App.db.farms, ctx = ns.App.context(), unread = unread, pin = running and running.pin }))
 
   local age, color = Theme.age()
   w.age:SetText(age)

@@ -153,6 +153,13 @@ function Theme.shortMoney(copper)
   return Theme.money(copper)
 end
 
+-- Why nothing new can be bought, or nil.
+function Theme.limit(P)
+  local nothing = ns.Keep.nothing(P.money, P.kept)
+  if nothing then return Theme.coins(nothing) end
+  return P:full() and ns.Deals.HALF or nil
+end
+
 function Theme.setGain(text, copper)
   text:SetText((copper > 0 and "+" or "") .. Theme.shortMoney(copper))
   Theme.color(text, copper < 0 and "warn" or "profit")

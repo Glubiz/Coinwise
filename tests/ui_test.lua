@@ -3355,7 +3355,7 @@ test("a craft that nearly pays is named with the price its material has to reach
   ns.Events.fire("DATA_CHANGED")
   m.wait()
   has(professions(), "Nearly pays")
-  has(professions(), "Pays if " .. LONG .. " reagent drops to ")
+  has(professions(), "Pays if you can buy " .. LONG .. " reagent at ")
   layout(professions(), "nearly")
 end)
 
@@ -3527,4 +3527,123 @@ test("a pinned plan still opens Professions and Keep back, running, done or brok
   m.wait()
   has(panel(), "cannot be shown")
   ways("broken pin")
+end)
+
+local function says(window, needle)
+  return allText(window):find(needle, 1, true) ~= nil
+end
+
+test("a play the plan left out is named without a button, amount or profit", function()
+  local ns, m, char = trades({ Alchemy = 100, Cooking = 100 })
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.latest = { [2] = market.latest[2] }
+  local function potion(id, profession, n)
+    return { id = id, name = "R", profession = profession, itemID = 1, min = 1, max = 1, reagents = { { 2, n } } }
+  end
+  market.latest[1] = { t = m.now, checked = m.now, qty = 50, tiers = { { 40000000, 50 } } }
+  char.recipes = { [100] = potion(100, "Alchemy", 2), [101] = potion(101, "Cooking", 3) }
+  -- Each batch fits the limit on unsold goods alone, and the two do not fit together.
+  m.money = 200000000
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  eq(#ns.App.plays().dropped, 1)
+  pickTrade(m, "Cooking")
+  has(professions(), "Used by another plan")
+  has(professions(), "Another plan already sells this item.")
+  eq({ says(professions(), "Nothing pays"), says(professions(), "Craft ") }, { false, false })
+  eq({ button(professions(), "Pin"), button(professions(), "Show plan") }, {})
+  layout(professions(), "used by another plan")
+end)
+
+test("a changed time choice redraws the window, and a stale button pins nothing", function()
+  local ns, m, char = trades({ Alchemy = 100 })
+  onlyPotion(ns, char)
+  local market = ns.DB.market(ns.App.db, ns.App.marketKey())
+  market.sales[1] = { { t = m.now - 3600, count = 4000, gross = 0 } }
+  market.latest[2].tiers, market.latest[2].qty = { { 1000000, 5000 } }, 5000
+  char.recipes[100].castSeconds = 60
+  ns.App.db.settings.minutes = 120
+  ns.Panel.toggle()
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  local long = ns.App.plays().ranked[1].qty
+  has(professions(), "Craft " .. long .. " x ")
+  click(panel(), "30 min")
+  m.wait()
+  local short = ns.App.plays().ranked[1].qty
+  assert(short < long, "the time limits the batch")
+  has(professions(), "Craft " .. short .. " x ")
+  ns.App.db.settings.minutes = 120
+  local stale = button(professions(), "Show plan")
+  ns.Panel.toggle()
+  stale.scripts.OnClick(stale)
+  eq(panel():IsShown(), false)
+  eq(ns.Pins.get(), nil)
+  m.wait()
+  has(professions(), "Craft " .. long .. " x ")
+end)
+
+-- A pinned potion, and a second craft of the same reagent that the panel has no page for.
+local function sharing()
+  local ns, m, char = trades({ Alchemy = 100 })
+  onlyPotion(ns, char)
+  m.wait()
+  ns.Pins.pin(ns.App.plays().ranked[1])
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  db.items[8] = { name = "Small Potion", vendor = 1, stack = 20, bind = 0, commodity = true }
+  market.latest[8] = { t = m.now, checked = m.now, qty = 50, tiers = { { 2000000, 50 } } }
+  char.recipes[102] = { id = 102, name = "Small", profession = "Alchemy", itemID = 8, min = 1, max = 1,
+    reagents = { { 2, 1 } } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  return ns, m, char
+end
+
+test("a running pin makes the pin button say it is replaced", function()
+  local ns, m, char = sharing()
+  local db, market = ns.App.db, ns.DB.market(ns.App.db, ns.App.marketKey())
+  db.items[9] = { name = "Weak Potion", vendor = 1, stack = 20, bind = 0, commodity = true }
+  market.latest[9] = { t = m.now, checked = m.now, qty = 50, tiers = { { 1950000, 50 } } }
+  char.recipes[103] = { id = 103, name = "Weak", profession = "Alchemy", itemID = 9, min = 1, max = 1,
+    reagents = { { 2, 1 } } }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "Replace plan")
+  eq(says(professions(), "\nPin\n"), false)
+  layout(professions(), "replace")
+  click(professions(), "Replace plan")
+  m.wait()
+  eq(ns.Pins.get().itemID, 9)
+end)
+
+test("Show plan never opens a buy view that leaves the chosen play out", function()
+  local ns, m = sharing()
+  m.openAH()
+  click(professions(), "Replace plan")
+  m.wait()
+  eq(ns.Pins.get().itemID, 8)
+end)
+
+test("a finished pin is no longer a play", function()
+  local ns, m, char = trades({ Alchemy = 100 })
+  onlyPotion(ns, char)
+  m.wait()
+  ns.Pins.pin(ns.App.plays().ranked[1])
+  m.wait()
+  has(professions(), "Your pinned plan.")
+  for _, part in ipairs(ns.Pins.state().steps) do ns.Pins.tick(part.key) end
+  m.wait()
+  eq({ says(professions(), "Your pinned plan."), says(professions(), "Pinned plan") }, { false, false })
+end)
+
+test("with all gold kept back the window gives the panel's reason", function()
+  local ns, m, char = trades({ Alchemy = 100 })
+  onlyPotion(ns, char)
+  char.keep = { gold = m.money, items = {} }
+  ns.Events.fire("DATA_CHANGED")
+  m.wait()
+  has(professions(), "so there is nothing to spend.")
+  has(professions(), "Buying is on hold")
+  eq({ says(professions(), "Nothing pays"), says(professions(), "Scan again") }, { false, false })
+  layout(professions(), "kept gold")
 end)

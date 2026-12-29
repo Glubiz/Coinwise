@@ -8,7 +8,7 @@ local LEATHERWORKING = 165
 local SHOWN, NEARLY = 4, 2
 -- Percent the main material may have to fall for a craft to count as nearly paying.
 local FALL_PERCENT = 30
-local ORDER = { own = 1, told = 2, unread = 3, places = 4, nothing = 5 }
+local ORDER = { own = 1, told = 2, unread = 3, taken = 4, places = 5, nothing = 6 }
 
 -- A test of an unproven vendor price comes after what is known, as in the panel.
 local function byValue(a, b)
@@ -24,9 +24,8 @@ local function planned(args, name, line)
     if play.recipeID then return play.profession == name end
     return line == LEATHERWORKING and play.kind == "cooldown"
   end
-  local function add(play, alternative)
-    found[#found + 1] = { play = play, value = play.gain, id = play.id, alternative = alternative,
-      test = play.test }
+  local function add(play)
+    found[#found + 1] = { play = play, value = play.gain, id = play.id, test = play.test }
     items[play.itemID] = true
   end
   for _, list in ipairs({ args.result.first, args.result.ranked }) do
@@ -34,20 +33,25 @@ local function planned(args, name, line)
       if mine(play) then add(play) end
     end
   end
-  -- Left out by the plan because another one takes the same goods: offered as one or the other.
+  -- Left out by the plan because another one sells the same item: only named, so that nothing is bought twice.
+  local taken = {}
   for _, play in ipairs(args.result.dropped) do
-    if mine(play) and not items[play.itemID] then add(play, true) end
+    if mine(play) and not items[play.itemID] then
+      taken[#taken + 1] = { taken = play.itemID, id = "taken:" .. play.itemID }
+      items[play.itemID] = true
+    end
   end
   local pin = args.pin
   local recipe = pin and pin.recipeID and args.char.recipes[pin.recipeID]
   if recipe and recipe.profession == name then
     found[#found + 1] = { pin = pin, value = pin.figures.profit, id = "pin" }
   end
-  return found
+  return found, taken
 end
 
 local function entries(args, name, line)
-  local own, places, also = planned(args, name, line), {}, {}
+  local own, taken = planned(args, name, line)
+  local places, also = {}, {}
   local farms = line and ns.Farms.forSkill(args.P, args.farms, args.own, args.ctx, line) or {}
   for _, found in ipairs(farms) do
     local farm, play = found.farm, found.play
@@ -66,7 +70,7 @@ local function entries(args, name, line)
     end
   end
   table.sort(own, byValue)
-  for _, list in ipairs({ places, also }) do
+  for _, list in ipairs({ places, taken, also }) do
     for _, entry in ipairs(list) do own[#own + 1] = entry end
   end
   for i = #own, SHOWN + 1, -1 do own[i] = nil end
@@ -83,13 +87,16 @@ end
 -- The one line a profession is ranked and summed up by.
 local function sum(trade)
   local best = trade.entries[1]
-  -- A farm that only helps is no play of this profession.
-  if best and best.also then best = nil end
+  -- A farm that only helps is no play of this profession, and neither is what another plan sells.
+  if best and (best.also or best.taken) then best = nil end
   if best and best.test then return "places", 0 end
   if best and best.value then return "own", best.value end
   if best and best.farm.reported then return "told", best.farm.reported.low * 10000 end
   if trade.unread or trade.cooldown then return "unread", 0 end
   if best then return "places", 0 end
+  for _, entry in ipairs(trade.entries) do
+    if entry.taken then return "taken", 0 end
+  end
   return "nothing", 0
 end
 

@@ -44,7 +44,8 @@ end
 local function setting(key, value)
   ns.App.db.settings[key] = value
   message, passed = nil, 0
-  request()
+  -- Other windows show plans for this choice too.
+  ns.Events.fire("DATA_CHANGED")
 end
 
 -- Lines shown when a region that has them is pointed at.
@@ -579,8 +580,7 @@ local function content(pinned, P, result)
     resize(w.resume, CONTENT, 36)
     flow.put(w.resume, 36, 8)
   end
-  local nothing = ns.Keep.nothing(P.money, P.kept)
-  local limit = nothing and Theme.coins(nothing) or P:full() and ns.Deals.HALF
+  local limit = Theme.limit(P)
   if limit then flow.say(w.half, limit, 10) end
   if not scanned then flow.say(w.empty, "Scan at the auction house first.", 10) end
   w.top = nil

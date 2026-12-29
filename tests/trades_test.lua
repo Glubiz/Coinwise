@@ -52,7 +52,7 @@ test("plays go to their profession, best first and at most four, with the shaker
   for i = 2, 4 do assert(trade.entries[i - 1].value >= trade.entries[i].value, "not best first") end
 end)
 
-test("a play another one took the goods from is offered as an alternative", function()
+test("a play another one took the goods from is only named, with no amount or profit", function()
   local w = world()
   w.item(1, 20000, 500)
   w.item(2, 200000, 30)
@@ -64,8 +64,8 @@ test("a play another one took the goods from is offered as an alternative", func
   eq(#result.ranked, 1)
   eq(#result.dropped, 1)
   local list = listed(w, { char = char, result = result })
-  eq({ list[1].entries[1].alternative, list[2].entries[1].alternative }, { nil, true })
-  eq(list[2].entries[1].play.recipeID, 2)
+  eq({ list[1].status, list[2].status }, { "own", "taken" })
+  eq(list[2].entries, { { taken = 2, id = "taken:2" } })
 end)
 
 local function place(key, kind, extra)

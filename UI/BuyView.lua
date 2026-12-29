@@ -206,13 +206,19 @@ local function buildBuy(page, width, height, redraw)
   Theme.place(w.none, page, x, 6)
 end
 
+-- A running pinned plan's own purchases: no other plan is listed with these items.
+function ns.AuctionView.pinnedBuys(state)
+  local own = state and not state.pin.paused and state.play
+  return own and own.buys or {}, own
+end
+
 local function buyItems(P, result)
   local items, counted, summed, used = {}, {}, {}, {}
   local spend, make, risked = 0, 0, 0
   -- The pinned plan's purchases come first, and no other plan asks for the same item.
-  local state, pinned = ns.Pins.state(), {}
-  local own = state and not state.pin.paused and state.play
-  for _, buy in ipairs(own and own.buys or {}) do
+  local pinned = {}
+  local buys, own = ns.AuctionView.pinnedBuys(ns.Pins.state())
+  for _, buy in ipairs(buys) do
     items[#items + 1] = { key = "pin:" .. buy.itemID, play = own,
       buy = { itemID = buy.itemID, qty = buy.qty, cost = buy.cost, maxUnit = buy.maxUnit, play = own },
       name = Theme.name(P, buy.itemID), purpose = "Your pinned plan" }
