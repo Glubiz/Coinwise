@@ -215,14 +215,41 @@ test("one craft beyond demand is offered per product, not per recipe", function(
   eq(#plays(w, char).ranked, 1)
 end)
 
-test("materials bought but not crafted hold the one craft", function()
+test("a craft beyond demand with half its cost paid holds the product", function()
   local w, char = twoRecipes()
-  local P = carrying(w, 100 * GOLD, { owned = { [2] = 1 }, paid = { [2] = { qty = 1, unit = 1000, listed = 0 } } })
+  local P = carrying(w, 100 * GOLD, { owned = { [3] = 1 }, paid = { [3] = { qty = 1, unit = 2000, listed = 0 } } })
   -- The other recipe is now the better one.
   w.market.latest[4].tiers[1][1] = 1
   eq(ids(plays(w, char, P).ranked), { "craft:1" })
   w.put(1, { tiers = { { 3000, 2 }, { 10000, 20 } }, usual = 10000, days = 6 })
   eq(ids(plays(w, char, P).ranked), { "craft:1" }, "also against a flip")
+end)
+
+test("a craft beyond demand that is not really started gives way to a normal one", function()
+  local w = h.world()
+  w.put(1, { tiers = { { 10000, 20 } }, days = 6 })
+  w.put(2, { tiers = { { 1000, 100 } } })
+  w.put(3, { tiers = { { 3000, 100 } } })
+  w.put(4, { tiers = { { 100, 100 } } })
+  local char = { recipes = { [1] = recipe(1, 1, { { 2, 1 } }),
+    [2] = recipe(2, 1, { { 3, 1 }, { 4, 1 } }, { min = 5 }) }, cooldowns = {} }
+  eq(w.ns.Deals.craft(w.P, char.recipes[2]).gph > w.ns.Deals.craft(w.P, char.recipes[1]).gph, true, "the slow one is better")
+  eq(ids(plays(w, char).ranked), { "craft:1" })
+  local function holding(id, unit)
+    return carrying(w, 100 * GOLD, { owned = { [id] = 1 }, paid = { [id] = { qty = 1, unit = unit, listed = 0 } } })
+  end
+  eq(ids(plays(w, char, holding(4, 100)).ranked), { "craft:1" }, "a leftover unit is no start")
+  eq(ids(plays(w, char, holding(3, 3000)).ranked), { "craft:2" })
+end)
+
+test("one recipe's slow auction craft gives way to its own vendor craft", function()
+  local w = h.world()
+  w.put(1, { tiers = { { 10000, 20 } }, days = 6, vendor = 300, proven = true })
+  w.put(2, { tiers = { { 1000, 100 } } })
+  local r = recipe(1, 1, { { 2, 1 } }, { min = 5 })
+  local char = { recipes = { [1] = r }, cooldowns = {} }
+  eq(w.ns.Deals.craft(w.P, r).gph > w.ns.Deals.craftVendor(w.P, r).gph, true, "the slow one is better")
+  eq(plays(w, char).ranked[1].kind, "craftvendor")
 end)
 
 local function huge(price)
@@ -302,14 +329,30 @@ test("damaged saved fields are mended and never read as a ready shaker", functio
   end
 end)
 
-test("a saved Legionite recipe is a cooldown before Alchemy is reopened", function()
+test("a saved Legionite recipe is unread until Alchemy is opened", function()
   local w = h.world()
   w.put(1, { tiers = { { 100000, 40 } }, days = 6 })
   w.put(2, { tiers = { { 1000, 40 } } })
   local char = { recipes = { [1317279] = recipe(1317279, 1, { { 2, 1 } }, { cooldown = false }) }, cooldowns = {} }
-  local result = plays(w, char)
-  eq({ ids(result.first), ids(result.ranked) }, { { "cooldown:1317279" }, {} })
-  local alt = { realm = "Realm", faction = "Horde", professions = {}, recipes = char.recipes, cooldowns = {} }
-  eq(#w.ns.Cooldowns.ready({ P = w.P, chars = { ["Realm-Alt"] = alt }, now = h.NOW, realm = "Realm",
-    faction = "Horde" }), 1)
+  local function shown()
+    local result = plays(w, char)
+    local alt = { realm = "Realm", faction = "Horde", professions = {}, recipes = char.recipes, cooldowns = {} }
+    local rows = w.ns.Cooldowns.ready({ P = w.P, chars = { ["Realm-Alt"] = alt }, now = h.NOW, realm = "Realm",
+      faction = "Horde" })
+    return { ids(result.first), ids(result.ranked), #rows }
+  end
+  eq(shown(), { {}, {}, 0 })
+  -- As the window reads it.
+  char.recipes[1317279].cooldown = true
+  eq(shown(), { { "cooldown:1317279" }, {}, 1 })
+end)
+
+test("a saved Legionite recipe stays unread while the client hides its cooldown", function()
+  local ns, m = mock.boot()
+  ns.App.char().recipes[1317279] = recipe(1317279, 1, { { 2, 1 } }, { cooldown = false })
+  m.recipes = { [1317279] = { info = { learned = true }, schematic = { name = "Legionite", outputItemID = 1,
+    quantityMin = 1, quantityMax = 1, reagentSlotSchematics = { { reagentType = 1, quantityRequired = 1,
+      reagents = { { itemID = 2 } } } } }, cooldown = { secret = true } } }
+  m.fire("TRADE_SKILL_SHOW")
+  eq(ns.App.char().recipes[1317279].unread, true)
 end)

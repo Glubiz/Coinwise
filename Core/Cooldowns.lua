@@ -16,6 +16,11 @@ function Cooldowns.has(recipe)
   return recipe.cooldown or Cooldowns.TRANSMUTES[recipe.id] == true
 end
 
+-- A transmute saved as a normal recipe has never had its cooldown read.
+function Cooldowns.unread(recipe)
+  return recipe.unread or not recipe.cooldown and Cooldowns.TRANSMUTES[recipe.id] == true
+end
+
 -- What one use earns: nil without a price for it or its materials, false when it does not pay.
 local function profit(P, recipe)
   local needs = {}
@@ -45,7 +50,7 @@ local function groups(char, current, now)
         local group = transmute and "transmute" or recipeID
         shared[group] = shared[group] or {}
         table.insert(shared[group], recipe)
-        if recipe.unread or (char.cooldowns[recipeID] or 0) > now then cooling[group] = true end
+        if Cooldowns.unread(recipe) or (char.cooldowns[recipeID] or 0) > now then cooling[group] = true end
       end
     end
   end
